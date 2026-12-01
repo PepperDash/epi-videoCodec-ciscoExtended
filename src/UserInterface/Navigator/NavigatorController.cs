@@ -90,7 +90,8 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec.UserInterface.Navigator
         /// <summary>
         /// Logs the online state when it changes (and once at the start), with the touch panels the codec lists. A change
         /// is rare (a Navigator plugged in or out, or the codec connection lost), and the line is what you read on the
-        /// console to see when the codec reported it.
+        /// console to see when the codec reported it. At Debug, so it stays out of normal runtime logging; raise the
+        /// sink's level (<c>appdebug</c>) to read it.
         /// </summary>
         private void LogOnlineChange(bool online)
         {
@@ -103,7 +104,7 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec.UserInterface.Navigator
                 .Select(p => $"{p.Id} {p.Role ?? "no role"} {p.Status}")
                 .ToList();
 
-            this.LogInformation("Navigator is {state}; codec {codecState}; touch panels listed: {panels}",
+            this.LogDebug("Navigator is {state}; codec {codecState}; touch panels listed: {panels}",
                 online ? "online" : "offline",
                 Parent?.CommunicationMonitor?.IsOnline == true ? "online" : "offline",
                 panels == null || panels.Count == 0 ? "none" : string.Join(", ", panels));
