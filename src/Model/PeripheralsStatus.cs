@@ -40,7 +40,7 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 
             public PeripheralValue Name { get; set; }
 
-            /// <summary>For example <c>TouchPanel</c>.</summary>
+            /// <summary>For example <c>TouchPanel</c>; <c>PersistentWebApp</c> while a Navigator is switched to that mode.</summary>
             public PeripheralValue Type { get; set; }
 
             /// <summary>For example <c>Connected</c> or <c>LostConnection</c>.</summary>

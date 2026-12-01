@@ -177,6 +177,25 @@ public class PeripheralsStatusModelTests
     }
 
     [Fact]
+    public void A_Real_Pwa_Switch_Changes_The_Type_And_The_Role_Of_The_Same_Device()
+    {
+        var model = FromFullList();
+
+        Populate(model, """{ "ConnectedDevice": [ { "Type": { "Value": "PersistentWebApp" }, "id": "1001" } ] }""");
+        Populate(model, """{ "ConnectedDevice": [ { "Role": { "Value": "PersistentWebApp" }, "id": "1001" } ] }""");
+
+        var device = model.ConnectedDevices.Should().ContainSingle().Subject;
+        device.Type.Value.Should().Be("PersistentWebApp", "switching a Navigator to that mode changes its type as well as its role");
+        device.Role.Value.Should().Be("PersistentWebApp");
+        device.Status.Value.Should().Be("Connected", "the panel stays connected through the switch");
+
+        Populate(model, """{ "ConnectedDevice": [ { "Type": { "Value": "TouchPanel" }, "id": "1001" } ] }""");
+        Populate(model, """{ "ConnectedDevice": [ { "Role": { "Value": "Controller" }, "id": "1001" } ] }""");
+
+        model.ConnectedDevices.Should().ContainSingle().Which.Type.Value.Should().Be("TouchPanel");
+    }
+
+    [Fact]
     public void An_Empty_Peripherals_Document_Leaves_An_Empty_List()
     {
         var model = new CiscoCodecStatus.Peripherals();

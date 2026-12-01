@@ -134,7 +134,7 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec.UserInterface.Navigator
                 return;
 
             var panels = Parent?.ConnectedPeripherals
-                .Where(p => string.Equals(p.Type, PeripheralTracker.TouchPanelType, StringComparison.OrdinalIgnoreCase))
+                .Where(p => PeripheralTracker.IsNavigatorType(p.Type))
                 .Select(p => $"{p.Id} {p.Role ?? "no role"} {p.Status}")
                 .ToList();
 

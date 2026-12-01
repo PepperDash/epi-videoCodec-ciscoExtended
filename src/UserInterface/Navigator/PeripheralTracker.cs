@@ -27,7 +27,7 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec.UserInterface.Navigator
         /// <summary>The device's own id (a MAC address for a Navigator), when the codec reported it.</summary>
         public string? Mac { get; }
 
-        /// <summary>For example <c>TouchPanel</c>.</summary>
+        /// <summary>For example <c>TouchPanel</c>, or <c>PersistentWebApp</c> while a Navigator is in that mode.</summary>
         public string? Type { get; }
 
         /// <summary>For example <c>Connected</c>.</summary>
@@ -49,8 +49,26 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec.UserInterface.Navigator
     /// </summary>
     public sealed class PeripheralTracker
     {
-        /// <summary>The <c>Type</c> the codec reports for a Navigator.</summary>
+        /// <summary>The <c>Type</c> the codec reports for a Navigator in its normal (Controller) mode.</summary>
         public const string TouchPanelType = "TouchPanel";
+
+        /// <summary>
+        /// The <c>Type</c> the codec reports for a Navigator in persistent web app mode. A mode switch changes the panel's
+        /// type as well as its role, and the panel stays connected (seen on a Room Bar, RoomOS 26.8.1.6): switching in sends
+        /// <c>Type: PersistentWebApp</c> then <c>Role: PersistentWebApp</c> about 50 ms apart, and switching back sends
+        /// <c>Type: TouchPanel</c> then <c>Role: Controller</c>.
+        /// </summary>
+        public const string PersistentWebAppType = "PersistentWebApp";
+
+        /// <summary>
+        /// The types a Navigator has: TouchPanel, or PersistentWebApp while a PWA lockout has switched it. Other peripherals
+        /// (cameras and so on) have other types.
+        /// </summary>
+        public static readonly IReadOnlyList<string> NavigatorTypes = new[] { TouchPanelType, PersistentWebAppType };
+
+        /// <summary>True when <paramref name="type"/> is one a Navigator has (see <see cref="NavigatorTypes"/>).</summary>
+        public static bool IsNavigatorType(string? type) =>
+            NavigatorTypes.Any(t => string.Equals(type?.Trim(), t, StringComparison.OrdinalIgnoreCase));
 
         /// <summary>The <c>Status</c> the codec reports while a peripheral is connected.</summary>
         public const string ConnectedStatus = "Connected";
@@ -152,7 +170,7 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec.UserInterface.Navigator
 
             var panels = peripherals
                 .Where(p => p != null
-                            && string.Equals(p.Type?.Trim(), TouchPanelType, StringComparison.OrdinalIgnoreCase)
+                            && IsNavigatorType(p.Type)
                             && HasRole(p, roles))
                 .ToList();
 

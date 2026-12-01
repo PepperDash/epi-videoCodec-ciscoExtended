@@ -588,6 +588,111 @@ public class PeripheralTrackerTests
         Connected(tracker).Should().BeTrue();
     }
 
+    // ---- A real PWA mode switch (Room Bar, RoomOS 26.8.1.6, 2026-12-01 12:33-12:34) -----------------------------------
+    // The Navigator stayed Connected throughout. Switching in sent Type then Role about 50 ms apart; a full status read
+    // while in the mode showed Type PersistentWebApp and Role PersistentWebApp; switching back sent Type then Role again.
+
+    private const string RealPwaSwitchInType = """{ "ConnectedDevice": [ { "Type": { "Value": "PersistentWebApp" }, "id": "1001" } ] }""";
+    private const string RealPwaSwitchInRole = """{ "ConnectedDevice": [ { "Role": { "Value": "PersistentWebApp" }, "id": "1001" } ] }""";
+    private const string RealPwaSwitchBackType = """{ "ConnectedDevice": [ { "Type": { "Value": "TouchPanel" }, "id": "1001" } ] }""";
+    private const string RealPwaSwitchBackRole = """{ "ConnectedDevice": [ { "Role": { "Value": "Controller" }, "id": "1001" } ] }""";
+
+    private const string RealPwaStatusRead = """
+        { "ConnectedDevice": [ {
+          "DRAM": { "Value": "4" }, "HardwareInfo": { "Value": "73-101864-1" }, "ID": { "Value": "d8:62:ca:3d:96:fc" },
+          "Location": { "Value": "InsideRoom" }, "Model": { "Value": "TableStand" }, "Name": { "Value": "Cisco Room Navigator" },
+          "NetworkAddress": { "Value": "169.254.1.41" }, "Role": { "Value": "PersistentWebApp" },
+          "SerialNumber": { "Value": "FVH3014SKG7" }, "SoftwareInfo": { "Value": "ce26.8.1.6.e4f8f07bed3" },
+          "Status": { "Value": "Connected" }, "Type": { "Value": "PersistentWebApp" }, "UpgradeStatus": { "Value": "None" },
+          "id": "1001" } ] }
+        """;
+
+    [Fact]
+    public void A_Real_Pwa_Switch_In_Never_Makes_The_Navigator_Look_Offline_At_Any_Step()
+    {
+        var tracker = FromRealCapture();
+        Connected(tracker).Should().BeTrue();
+
+        // Type changes first, then the role: in between it is a PersistentWebApp type with the old Controller role.
+        tracker.Apply(Peripherals(RealPwaSwitchInType)).Should().BeTrue();
+        Connected(tracker).Should().BeTrue("a panel switched to persistent web app mode is still the Navigator");
+
+        tracker.Apply(Peripherals(RealPwaSwitchInRole)).Should().BeTrue();
+        Connected(tracker).Should().BeTrue();
+
+        var device = tracker.Snapshot().Should().ContainSingle().Subject;
+        device.Type.Should().Be("PersistentWebApp");
+        device.Role.Should().Be("PersistentWebApp");
+        device.Status.Should().Be("Connected");
+    }
+
+    [Fact]
+    public void A_Real_Pwa_Status_Read_Lists_The_Navigator_As_Online()
+    {
+        var tracker = new PeripheralTracker();
+
+        tracker.Apply(Peripherals(RealPwaStatusRead));
+
+        Connected(tracker).Should().BeTrue("the type and role are both PersistentWebApp, and it is connected");
+        Connected(tracker, Controller).Should().BeFalse("the codec's modes are exclusive");
+    }
+
+    [Fact]
+    public void A_Real_Pwa_Switch_Back_Never_Makes_The_Navigator_Look_Offline_At_Any_Step()
+    {
+        var tracker = new PeripheralTracker();
+        tracker.Apply(Peripherals(RealPwaStatusRead));
+
+        tracker.Apply(Peripherals(RealPwaSwitchBackType)).Should().BeTrue();
+        Connected(tracker).Should().BeTrue("in between it is a TouchPanel type with the old PersistentWebApp role");
+
+        tracker.Apply(Peripherals(RealPwaSwitchBackRole)).Should().BeTrue();
+        Connected(tracker).Should().BeTrue();
+
+        var device = tracker.Snapshot().Should().ContainSingle().Subject;
+        device.Type.Should().Be("TouchPanel");
+        device.Role.Should().Be("Controller");
+    }
+
+    [Fact]
+    public void The_Whole_Real_Pwa_Round_Trip_Is_Online_From_Start_To_End()
+    {
+        var tracker = FromRealCapture();
+        var states = new List<bool> { Connected(tracker) };
+
+        foreach (var document in new[] { RealPwaSwitchInType, RealPwaSwitchInRole, RealPwaSwitchBackType, RealPwaSwitchBackRole })
+        {
+            tracker.Apply(Peripherals(document));
+            states.Add(Connected(tracker));
+        }
+
+        states.Should().AllBeEquivalentTo(true);
+    }
+
+    [Fact]
+    public void A_Persistent_Web_App_Panel_That_Loses_Its_Connection_Is_Offline()
+    {
+        var tracker = new PeripheralTracker();
+        tracker.Apply(Peripherals(RealPwaStatusRead));
+
+        tracker.Apply(Peripherals("""{ "ConnectedDevice": [ { "id": "1001", "Status": { "Value": "LostConnection" } } ] }"""));
+
+        Connected(tracker).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("TouchPanel", true)]
+    [InlineData("PersistentWebApp", true)]
+    [InlineData(" persistentwebapp ", true)]
+    [InlineData("Camera", false)]
+    [InlineData("Microphone", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void Only_Touch_Panel_And_Persistent_Web_App_Are_Navigator_Types(string? type, bool expected)
+    {
+        PeripheralTracker.IsNavigatorType(type).Should().Be(expected);
+    }
+
     [Fact]
     public async Task Concurrent_Updates_And_Reads_Are_Safe()
     {
