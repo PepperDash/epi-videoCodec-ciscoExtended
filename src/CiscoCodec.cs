@@ -120,6 +120,14 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 		// 1 while the communication monitor last reported online, else 0.
 		private int _monitorWasOnline;
 
+		// Times a peripherals request that got no reply has been asked again, since the last one that did.
+		private int _peripheralsRetries;
+		private const int MaxPeripheralsRetries = 3;
+
+		// 1 when feedback registrations were lost and sent again, so the next time they are in place the peripherals are
+		// asked for: a change in the gap would have gone unseen.
+		private int _peripheralsRefreshAfterReregistration;
+
 		/// <summary>Raised when the list of connected peripherals changes, and when it is cleared because the codec went offline.</summary>
 		public event EventHandler PeripheralsChanged;
 
@@ -2545,10 +2553,17 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 					// poll replies and status feedback carry no resultId, or another request's. Completed
 					// even when the parse throws (the dispatcher still logs it): otherwise the request
 					// stays pending until it expires and every re-request fails the same way.
-					if (_requests.TryComplete(message.ResultId, out var kind) && kind == SyncStatusRequest)
+					if (_requests.TryComplete(message.ResultId, out var kind))
 					{
-						Timings.Stop(SyncStatusRequest, message.ResultId);
-						SyncState.FullStatusReceived();
+						if (kind == SyncStatusRequest)
+						{
+							Timings.Stop(SyncStatusRequest, message.ResultId);
+							SyncState.FullStatusReceived();
+						}
+						else if (kind == PeripheralsStatusRequest)
+						{
+							Interlocked.Exchange(ref _peripheralsRetries, 0);
+						}
 					}
 				}
 			});
@@ -2589,14 +2604,20 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 		/// Asks for the connected peripherals, tagged so that the reply replaces the list. For when the codec's state may
 		/// have changed without a new session to bring a full status: the codec sends only changes after that.
 		/// </summary>
-		internal void RequestPeripherals()
+		internal void RequestPeripherals(bool isRetry = false)
 		{
 			if (Communication == null || !Communication.IsConnected)
 				return;
 
+			if (!isRetry)
+				Interlocked.Exchange(ref _peripheralsRetries, 0);
+
 			var id = _requests.Begin(PeripheralsStatusRequest);
 			StartRequestExpiryTimer();
-			SendTextWithoutQueue(string.Format("xStatus Peripherals | resultId=\"{0}\"", id));
+
+			// Queued, not sent at once: the queue holds a command while a JSON message is being received, and this can be
+			// called as one starts (a feedback check ends when the next document begins).
+			EnqueueCommand(string.Format("xStatus Peripherals | resultId=\"{0}\"", id));
 		}
 
 		private void StartRequestExpiryTimer()
@@ -2639,6 +2660,14 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 					expired.Value, expired.Key,
 					(expired.Value == SyncStatusRequest ? SyncStatusTimeout : RequestTimeout).TotalSeconds);
 				Timings.Stop(expired.Value, expired.Key, expired.Value + "Timeout");
+
+				// A reply that never came (or comes after this, and is then read as ordinary feedback, which merges) leaves
+				// the peripherals as they were: ask again, a few times, until a current replacement arrives.
+				if (expired.Value == PeripheralsStatusRequest && _requests.PendingCount(PeripheralsStatusRequest) == 0
+					&& Interlocked.Increment(ref _peripheralsRetries) <= MaxPeripheralsRetries)
+				{
+					RequestPeripherals(isRetry: true);
+				}
 
 				if (expired.Value == PhonebookSearchRequest && _requests.PendingCount(PhonebookSearchRequest) == 0)
 				{
@@ -2805,8 +2834,14 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 			if (receivedCount >= expectedCount)
 			{
 				StopFeedbackRegistrationRecovery();
-				if (!SyncState.FeedbackWasRegistered)
+				var firstRegistration = !SyncState.FeedbackWasRegistered;
+				if (firstRegistration)
 					SyncState.FeedbackRegistered();
+
+				// The full status was taken before the registrations were in place (or while they were lost), and the codec
+				// sends only changes from here, so a peripheral that changed in that gap would never be seen. Ask now, once.
+				if (firstRegistration || Interlocked.Exchange(ref _peripheralsRefreshAfterReregistration, 0) == 1)
+					RequestPeripherals();
 				return;
 			}
 
@@ -2820,6 +2855,7 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 			}
 
 			_lastFeedbackFail = now;
+			Interlocked.Exchange(ref _peripheralsRefreshAfterReregistration, 1);
 			this.LogWarning("Codec Feedback Registrations Lost - Registering Feedbacks");
 			EnqueueCommand(BuildFeedbackRegistrationExpression());
 		}

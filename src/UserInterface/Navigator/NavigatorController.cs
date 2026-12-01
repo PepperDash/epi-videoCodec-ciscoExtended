@@ -90,13 +90,21 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec.UserInterface.Navigator
         /// Reads the codec's current state of the Navigator and hands it to the debouncer, which decides what IsOnline
         /// reports. Called when the codec's peripherals or its connection change.
         /// </summary>
+        private readonly object refreshSync = new object();
+
         private void RefreshOnline()
         {
             try
             {
-                var reading = IsNavigatorConnectedToCodec();
-                LogReading(reading);
-                onlineState.Update(reading);
+                // The codec's receive thread (peripherals) and the monitor's timer (the link) both call this. Read and
+                // submitted together, one at a time: otherwise one could read true, be paused, and submit it after another
+                // had submitted false, and that stale true would cancel the pending offline report.
+                lock (refreshSync)
+                {
+                    var reading = IsNavigatorConnectedToCodec();
+                    LogReading(reading);
+                    onlineState.Update(reading);
+                }
             }
             catch (Exception ex)
             {
