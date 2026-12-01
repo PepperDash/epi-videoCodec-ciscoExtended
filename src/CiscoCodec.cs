@@ -145,8 +145,19 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 				RaisePeripheralsChanged();
 		}
 
+		/// <summary>The peripherals the codec lists, as one line for the log: id, type, role and status of each.</summary>
+		private string DescribePeripherals()
+		{
+			var peripherals = _peripherals.Snapshot();
+			return peripherals.Count == 0
+				? "none listed"
+				: string.Join(", ", peripherals.Select(p => $"{p.Id} {p.Type} {p.Role ?? "no role"} {p.Status}"));
+		}
+
 		private void RaisePeripheralsChanged()
 		{
+			this.LogDebug("Peripherals changed: {peripherals}", DescribePeripherals());
+
 			var handlers = PeripheralsChanged;
 			if (handlers == null)
 				return;
@@ -2614,6 +2625,8 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 
 			var id = _requests.Begin(PeripheralsStatusRequest);
 			StartRequestExpiryTimer();
+			this.LogDebug("Asking the codec for its peripherals{again}",
+				isRetry ? " (again: the last request got no reply)" : string.Empty);
 
 			// Queued, not sent at once: the queue holds a command while a JSON message is being received, and this can be
 			// called as one starts (a feedback check ends when the next document begins).
@@ -4753,6 +4766,8 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 			var peripheralsChanged = listsEveryPeripheral
 				? _peripherals.Replace(peripheralsToken)
 				: _peripherals.Apply(peripheralsToken);
+			if (listsEveryPeripheral)
+				this.LogDebug("A complete reply lists these peripherals: {peripherals}", DescribePeripherals());
 			if (peripheralsChanged)
 				RaisePeripheralsChanged();
 
