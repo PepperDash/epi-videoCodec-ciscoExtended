@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Linq;
+using System.Threading;
 using PepperDash.Core;
 using PepperDash.Core.Logging;
 using PepperDash.Essentials.Core;
@@ -21,9 +22,8 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec.UserInterface.Navigator
         public StringFeedback AppUrlFeedback { get; private set; }
 
         /// <summary>
-        /// True while the codec is online and every touch panel with the Controller role (every Navigator) it lists
-        /// is connected, and at least <c>expectedControllerPanels</c> (default 1) are listed. One Navigator that has
-        /// lost its connection makes this false. Matched by role, not MAC address, so replacing a Navigator needs no
+        /// True while the codec is online and lists at least one touch panel with the Controller role (a Navigator) and
+        /// every one it lists is connected. One Navigator that has lost its connection makes this false. Matched by role, not MAC address, so replacing a Navigator needs no
         /// config change. The Navigator has no connection of its own; it is a peripheral of the codec, so the codec
         /// is the only source of its state. A Scheduler panel is a different role and does not count.
         /// </summary>
@@ -61,8 +61,7 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec.UserInterface.Navigator
                 if (codec == null || codec.CommunicationMonitor?.IsOnline != true)
                     return false;
 
-                return PeripheralTracker.AreTouchPanelsConnected(codec.ConnectedPeripherals, PeripheralTracker.ControllerRole,
-                    props?.ExpectedControllerPanels ?? 1);
+                return PeripheralTracker.AreTouchPanelsConnected(codec.ConnectedPeripherals, PeripheralTracker.ControllerRole);
             }
             catch (Exception ex)
             {
@@ -72,16 +71,42 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec.UserInterface.Navigator
             }
         }
 
+        // 0 offline, 1 online, -1 not logged yet.
+        private int lastLoggedOnline = -1;
+
         private void RefreshOnline()
         {
             try
             {
                 IsOnline.FireUpdate();
+                LogOnlineChange(IsOnline.BoolValue);
             }
             catch (Exception ex)
             {
                 this.LogError("Refreshing IsOnline failed: {message}", ex.Message);
             }
+        }
+
+        /// <summary>
+        /// Logs the online state when it changes (and once at the start), with the touch panels the codec lists. A change
+        /// is rare (a Navigator plugged in or out, or the codec connection lost), and the line is what you read on the
+        /// console to see when the codec reported it.
+        /// </summary>
+        private void LogOnlineChange(bool online)
+        {
+            var now = online ? 1 : 0;
+            if (Interlocked.Exchange(ref lastLoggedOnline, now) == now)
+                return;
+
+            var panels = Parent?.ConnectedPeripherals
+                .Where(p => string.Equals(p.Type, PeripheralTracker.TouchPanelType, StringComparison.OrdinalIgnoreCase))
+                .Select(p => $"{p.Id} {p.Role ?? "no role"} {p.Status}")
+                .ToList();
+
+            this.LogInformation("Navigator is {state}; codec {codecState}; touch panels listed: {panels}",
+                online ? "online" : "offline",
+                Parent?.CommunicationMonitor?.IsOnline == true ? "online" : "offline",
+                panels == null || panels.Count == 0 ? "none" : string.Join(", ", panels));
         }
 
         private void HandleCodecReady(object sender, IsReadyEventArgs e)

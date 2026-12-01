@@ -116,16 +116,16 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec.UserInterface.Navigator
         }
 
         /// <summary>
-        /// True when every touch panel with <paramref name="role"/> is connected, and at least
-        /// <paramref name="minimumCount"/> of them are listed. One that has lost its connection (the codec reports
-        /// <c>LostConnection</c> for about a minute, then removes it) makes the answer false. The count covers the
-        /// removal: once the codec forgets a panel it can no longer be seen, so a room that has two Navigators says so
-        /// with a minimum of 2, and one removed then reads as offline instead of as the other one alone being fine.
+        /// True when at least one touch panel with <paramref name="role"/> is listed and every one listed is connected.
+        /// One that has lost its connection (the codec reports <c>LostConnection</c> for about a minute, then removes
+        /// it from the list) makes the answer false while it is listed. Once the codec has removed a panel it can no
+        /// longer be seen, so a room with several panels reads as healthy while the rest are connected. How many panels
+        /// a room should have is the codec's own setting (<c>Peripherals Profile TouchPanels</c>), not read here.
         /// Matched by role, not by hardware address: a replaced panel has a new MAC address but the same role, so it
         /// counts as soon as it connects. A panel that reports no role counts as a <see cref="ControllerRole"/>
         /// (RoomOS versions without the field only had controllers) and never as any other role.
         /// </summary>
-        public static bool AreTouchPanelsConnected(IEnumerable<PeripheralInfo>? peripherals, string role, int minimumCount = 1)
+        public static bool AreTouchPanelsConnected(IEnumerable<PeripheralInfo>? peripherals, string role)
         {
             if (peripherals == null)
                 return false;
@@ -136,7 +136,7 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec.UserInterface.Navigator
                             && HasRole(p, role))
                 .ToList();
 
-            return panels.Count >= Math.Max(1, minimumCount)
+            return panels.Count > 0
                    && panels.All(p => string.Equals(p.Status?.Trim(), ConnectedStatus, StringComparison.OrdinalIgnoreCase));
         }
 

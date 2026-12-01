@@ -398,11 +398,6 @@
           "enableLockoutPoll": {
             "type": "boolean"
           },
-          "expectedControllerPanels": {
-            "type": "integer",
-            "minimum": 1,
-            "description": "How many Navigators (touch panels with the Controller role) the room has. The Navigator reports online only while every Controller panel the codec lists is connected and at least this many are listed. Defaults to 1."
-          },
           "lockout": {
             "type": "object",
             "properties": {

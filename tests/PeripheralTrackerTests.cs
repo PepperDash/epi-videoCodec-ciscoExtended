@@ -39,9 +39,9 @@ public class PeripheralTrackerTests
         return tracker;
     }
 
-    // Online means every touch panel with the role is connected, and at least "minimum" of them are listed.
-    private static bool Connected(PeripheralTracker tracker, string role = Controller, int minimum = 1) =>
-        PeripheralTracker.AreTouchPanelsConnected(tracker.Snapshot(), role, minimum);
+    // Online means at least one touch panel with the role is listed and every one listed is connected.
+    private static bool Connected(PeripheralTracker tracker, string role = Controller) =>
+        PeripheralTracker.AreTouchPanelsConnected(tracker.Snapshot(), role);
 
     [Fact]
     public void A_Connected_Controller_Touch_Panel_Is_Online()
@@ -148,30 +148,22 @@ public class PeripheralTrackerTests
     }
 
     [Fact]
-    public void A_Navigator_The_Codec_Has_Dropped_Is_Missing_Unless_The_Room_Expects_Fewer()
+    public void A_Navigator_The_Codec_Has_Dropped_Is_No_Longer_Seen()
     {
-        // Two Navigators; one is unplugged and, about a minute later, the codec removes it from its list.
+        // Two Navigators; one is unplugged and, about a minute later, the codec removes it from its list. The panel
+        // the codec has forgotten can't be seen, so the one left connected reads as online. How many panels a room
+        // should have is the codec's own Peripherals Profile TouchPanels setting, which is not read here.
         var tracker = With(Device("1001"), Device("1002", mac: "11:22:33:44:55:66"));
         tracker.Apply(Peripherals("""{ "ConnectedDevice": [ { "id": "1002", "ghost": "True" } ] }"""));
 
-        Connected(tracker, minimum: 1).Should().BeTrue("the default expects one, and one is connected");
-        Connected(tracker, minimum: 2).Should().BeFalse("the room has two Navigators and only one is listed");
+        Connected(tracker).Should().BeTrue();
     }
 
     [Fact]
-    public void The_Minimum_Counts_Only_Panels_With_The_Role()
+    public void No_Navigator_At_All_Is_Never_Online()
     {
-        var tracker = With(Device("1001"), Device("1002", mac: "11:22:33:44:55:66", role: "Scheduler"));
-
-        Connected(tracker, Controller, minimum: 2).Should().BeFalse("the scheduler is not a Navigator");
-    }
-
-    [Theory]
-    [InlineData(0)]
-    [InlineData(-3)]
-    public void A_Minimum_Below_One_Still_Needs_A_Panel(int minimum)
-    {
-        Connected(new PeripheralTracker(), minimum: minimum).Should().BeFalse("no Navigator at all is never online");
+        Connected(new PeripheralTracker()).Should().BeFalse();
+        Connected(With(Device("1002", role: "Scheduler"))).Should().BeFalse("a scheduler is not a Navigator");
     }
 
     // ---- Replacing the hardware ---------------------------------------------------------------------------------
