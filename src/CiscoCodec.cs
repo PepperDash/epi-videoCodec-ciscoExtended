@@ -112,6 +112,38 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 		public event EventHandler<CameraTrackingCapabilitiesArgs> CameraTrackingCapabilitiesChanged;
 		public event EventHandler<WebViewStatusChangedEventArgs> WebViewStatusChanged;
 
+		// The devices the codec lists as connected peripherals (a Navigator registers here). Kept from the raw
+		// Status Peripherals JSON, not the status model: the codec sends changed fields only in feedback, and the
+		// model's peripheral classes don't carry the item id or value types a merge needs.
+		private readonly PeripheralTracker _peripherals = new PeripheralTracker();
+
+		/// <summary>Raised when the list of connected peripherals changes, and when it is cleared because the codec went offline.</summary>
+		public event EventHandler PeripheralsChanged;
+
+		/// <summary>The peripherals the codec now lists as connected, with their type and status.</summary>
+		public IReadOnlyList<PeripheralInfo> ConnectedPeripherals => _peripherals.Snapshot();
+
+		private void RaisePeripheralsChanged()
+		{
+			var handlers = PeripheralsChanged;
+			if (handlers == null)
+				return;
+
+			// Each subscriber on its own: one that throws must not stop the others or the status being processed.
+			foreach (EventHandler handler in handlers.GetInvocationList())
+			{
+				try
+				{
+					handler(this, EventArgs.Empty);
+				}
+				catch (Exception e)
+				{
+					this.LogError("A PeripheralsChanged subscriber failed: {message}", e.Message);
+					this.LogVerbose(e, "Exception");
+				}
+			}
+		}
+
 		public eCameraTrackingCapabilities CameraTrackingCapabilities { get; private set; }
 
 		private CTimer _scheduleCheckTimer;
@@ -1079,6 +1111,14 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 					() => PollCodec(pollString)
 				);
 			}
+
+			// Peripheral status is only as good as the connection it came over: when the codec goes offline, forget
+			// the list (a full status after reconnecting fills it in again), so nothing stays "Connected".
+			CommunicationMonitor.StatusChange += (sender, args) =>
+			{
+				if (!CommunicationMonitor.IsOnline && _peripherals.Clear())
+					RaisePeripheralsChanged();
+			};
 
 			if (props.Sharing != null)
 				AutoShareContentWhileInCall = props.Sharing.AutoShareContentWhileInCall;
@@ -2050,6 +2090,9 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 				+ "/Event/CameraPresetListUpdated"
 				+ Delimiter
 				+ prefix
+				+ "/Status/Peripherals"
+				+ Delimiter
+				+ prefix
 				+ "/Event/Peripherals"
 				+ Delimiter
 				+ prefix
@@ -2336,6 +2379,13 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 			{
 				// The next session's full status reports the address again.
 				_contactSipAddress = null;
+
+				// Feedback registrations end with the session, so a peripheral that connects or disconnects before
+				// the next session registers again would go unseen: nothing known about them stays true. The next
+				// session's full status lists them again.
+				if (_peripherals.Clear())
+					RaisePeripheralsChanged();
+
 				SyncState.CodecDisconnected();
 				PhonebookSyncState.CodecDisconnected();
 				StopFeedbackRegistrationRecovery();
@@ -4624,6 +4674,10 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 			var camerasBefore = new HashSet<string>(CodecStatus.Status.Cameras.CameraList.Select(c => c.CameraId));
 
 			PopulateStateModel(statusToken, CodecStatus.Status, "status");
+
+			// Connected peripherals (the Navigator): a full status carries the list, feedback only what changed.
+			if (_peripherals.Apply(statusToken.SelectToken("Peripherals")))
+				RaisePeripheralsChanged();
 
 			// Each area below reads its own token. The whole document is no longer populated into a
 			// throwaway Status object first (#129, stage 6): only UserInterface and RoomPreset were read

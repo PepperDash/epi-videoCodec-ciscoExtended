@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using Newtonsoft.Json;
 
 namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec.UserInterface.Config
@@ -16,6 +16,14 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec.UserInterface.Config
 
 		[JsonProperty("useDirectServer")]
 		public bool UseDirectServer { get; set; }
+
+		/// <summary>
+		/// How many touch panels with the Controller role (Navigators) the room has. The Navigator is online only
+		/// while every Controller panel the codec lists is connected and at least this many are listed, so a panel
+		/// the codec has dropped from its list still counts as missing. Defaults to 1.
+		/// </summary>
+		[JsonProperty("expectedControllerPanels")]
+		public int? ExpectedControllerPanels { get; set; }
 
 		/// <summary>
 		/// Configuration for lockout settings for room combining.

@@ -11,7 +11,7 @@ using Serilog.Events;
 
 namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec.UserInterface.Navigator
 {
-    public class NavigatorController : CiscoCodecUserInterface, IMobileControlTouchpanelController
+    public class NavigatorController : CiscoCodecUserInterface, IMobileControlTouchpanelController, IOnline
     {
         private readonly NavigatorConfig props;
         private IMobileControlRoomMessenger bridge;
@@ -19,6 +19,15 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec.UserInterface.Navigator
         private string appUrl;
 
         public StringFeedback AppUrlFeedback { get; private set; }
+
+        /// <summary>
+        /// True while the codec is online and every touch panel with the Controller role (every Navigator) it lists
+        /// is connected, and at least <c>expectedControllerPanels</c> (default 1) are listed. One Navigator that has
+        /// lost its connection makes this false. Matched by role, not MAC address, so replacing a Navigator needs no
+        /// config change. The Navigator has no connection of its own; it is a peripheral of the codec, so the codec
+        /// is the only source of its state. A Scheduler panel is a different role and does not count.
+        /// </summary>
+        public BoolFeedback IsOnline { get; private set; }
 
         public string DefaultRoomKey => props.DefaultRoomKey;
 
@@ -37,6 +46,42 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec.UserInterface.Navigator
             AddPostActivationAction(SubscribeForMobileControlUpdates);
 
             AppUrlFeedback = new StringFeedback("appUrl", () => appUrl);
+
+            IsOnline = new BoolFeedback("isOnline", IsNavigatorConnectedToCodec);
+        }
+
+        /// <summary>
+        /// True when the codec is online and all the Controller-role touch panels it lists are connected.
+        /// </summary>
+        private bool IsNavigatorConnectedToCodec()
+        {
+            try
+            {
+                var codec = Parent;
+                if (codec == null || codec.CommunicationMonitor?.IsOnline != true)
+                    return false;
+
+                return PeripheralTracker.AreTouchPanelsConnected(codec.ConnectedPeripherals, PeripheralTracker.ControllerRole,
+                    props?.ExpectedControllerPanels ?? 1);
+            }
+            catch (Exception ex)
+            {
+                // An unreadable state is offline, never an exception into the caller (a feedback read).
+                this.LogError("IsOnline Error: {message}", ex.Message);
+                return false;
+            }
+        }
+
+        private void RefreshOnline()
+        {
+            try
+            {
+                IsOnline.FireUpdate();
+            }
+            catch (Exception ex)
+            {
+                this.LogError("Refreshing IsOnline failed: {message}", ex.Message);
+            }
         }
 
         private void HandleCodecReady(object sender, IsReadyEventArgs e)
@@ -74,6 +119,12 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec.UserInterface.Navigator
             {
                 this.LogDebug("Subscribing for IsReady Change");
                 Parent.IsReadyEvent += HandleCodecReady;
+
+                // The Navigator's online state follows the codec's connected peripherals and the codec's own link.
+                Parent.PeripheralsChanged += (s, a) => RefreshOnline();
+                if (Parent.CommunicationMonitor != null)
+                    Parent.CommunicationMonitor.StatusChange += (s, a) => RefreshOnline();
+                RefreshOnline();
             }
 
             mobileControl = DeviceManager.AllDevices.OfType<IMobileControl>().FirstOrDefault();
