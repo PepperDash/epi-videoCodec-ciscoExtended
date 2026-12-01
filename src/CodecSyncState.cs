@@ -349,6 +349,10 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
             // A reset sync must not leave the previous sync's periodic timers running while it
             // re-syncs (on RS-232 there is no socket disconnect to stop them).
             _parent.StopRefreshTimers();
+
+            // The new session's feedback registrations start empty, and a serial session restarts with no socket change
+            // to say so: what was known about the connected peripherals is not known any more.
+            _parent.ClearPeripherals();
         }
 
         // Sync watchdog (#113): each initial request (JSON mode, xStatus, xConfiguration, xFeedback List)

@@ -131,6 +131,28 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec.UserInterface.Navigator
         }
 
         /// <summary>
+        /// Replaces the list with the one in <paramref name="peripherals"/>, for a reply that lists every peripheral (a
+        /// full status, or <c>xStatus Peripherals</c>): a peripheral it leaves out is no longer connected, which merging
+        /// cannot show. A document with no <c>ConnectedDevice</c> (or none at all, <c>null</c>) replaces the list with an
+        /// empty one. Never throws. Returns true when the list changed.
+        /// </summary>
+        public bool Replace(JToken? peripherals)
+        {
+            // Read into a list of its own first, so the list being replaced is never left half-written.
+            var fresh = new PeripheralTracker();
+            fresh.Apply(peripherals);
+
+            lock (_sync)
+            {
+                var before = Describe();
+                _items.Clear();
+                foreach (var item in fresh._items)
+                    _items[item.Key] = item.Value;
+                return Describe() != before;
+            }
+        }
+
+        /// <summary>
         /// Forgets every peripheral, for when the codec connection is lost: nothing known about them stays true.
         /// Returns true when the list was not already empty.
         /// </summary>

@@ -693,6 +693,92 @@ public class PeripheralTrackerTests
         PeripheralTracker.IsNavigatorType(type).Should().Be(expected);
     }
 
+    // ---- A reply that lists every peripheral replaces the list (a full status, or xStatus Peripherals) -----------
+
+    [Fact]
+    public void A_Replacement_Removes_A_Peripheral_The_Reply_No_Longer_Lists()
+    {
+        // A panel was Connected when the session ended. In the new session's full status it is not listed, and merging
+        // could not show that: it would stay Connected for as long as the codec sent no change about it.
+        var tracker = FromRealCapture();
+        Connected(tracker).Should().BeTrue();
+
+        tracker.Replace(Peripherals("""{ "PinPairing": { "TimeRemaining": { "Value": "0" } } }""")).Should().BeTrue();
+
+        tracker.Snapshot().Should().BeEmpty();
+        Connected(tracker).Should().BeFalse();
+    }
+
+    [Fact]
+    public void A_Replacement_With_No_Peripherals_Node_At_All_Empties_The_List()
+    {
+        var tracker = FromRealCapture();
+
+        tracker.Replace(null).Should().BeTrue();
+
+        tracker.Snapshot().Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_Replacement_Keeps_The_Peripherals_It_Lists_And_Drops_The_Rest()
+    {
+        var tracker = With(Device("1001"), Device("1002", mac: "11:22:33:44:55:66", type: "Camera", role: "CameraAuto"));
+
+        tracker.Replace(Full(Device("1001"))).Should().BeTrue();
+
+        tracker.Snapshot().Should().ContainSingle().Which.Id.Should().Be("1001");
+        Connected(tracker).Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_Replacement_Takes_The_Replies_Values_Not_The_Old_Ones()
+    {
+        var tracker = FromRealCapture();
+
+        // The codec says the Navigator is not connected any more, in a reply that lists it with a new status.
+        tracker.Replace(Full(Device("1001", status: "LostConnection"))).Should().BeTrue();
+
+        Connected(tracker).Should().BeFalse();
+        tracker.Snapshot().Single().Role.Should().Be("Controller", "the reply, not the old list, is the source of every field");
+    }
+
+    [Fact]
+    public void A_Replacement_Brings_Back_A_Peripheral_An_Empty_List_Lacked()
+    {
+        // The list was cleared (the monitor-recovery case: nothing arrives about an unchanged, connected Navigator).
+        var tracker = FromRealCapture();
+        tracker.Clear();
+        Connected(tracker).Should().BeFalse();
+
+        tracker.Replace(Peripherals(RealPeripheralsDocument())).Should().BeTrue();
+
+        Connected(tracker).Should().BeTrue("asking the codec for the peripherals refills the list");
+    }
+
+    [Fact]
+    public void Replacing_With_The_Same_List_Reports_No_Change()
+    {
+        var tracker = FromRealCapture();
+
+        tracker.Replace(Peripherals(RealPeripheralsDocument())).Should().BeFalse("nothing is notified when nothing differs");
+        Connected(tracker).Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_Replacement_Is_Not_Half_Done_When_The_Reply_Cannot_Be_Read()
+    {
+        var tracker = FromRealCapture();
+
+        var act = () => tracker.Replace(Peripherals("""{ "ConnectedDevice": "nonsense" }"""));
+
+        act.Should().NotThrow();
+        // A document that lists no usable peripheral replaces the list with an empty one, never with part of it.
+        tracker.Snapshot().Should().BeEmpty();
+    }
+
+    private static string RealPeripheralsDocument() =>
+        JObject.Parse(RealRoomBarPeripherals).SelectToken("Status.Peripherals")!.ToString();
+
     [Fact]
     public async Task Concurrent_Updates_And_Reads_Are_Safe()
     {
