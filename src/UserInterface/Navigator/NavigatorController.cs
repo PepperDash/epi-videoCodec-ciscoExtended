@@ -22,8 +22,9 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec.UserInterface.Navigator
         public StringFeedback AppUrlFeedback { get; private set; }
 
         /// <summary>
-        /// True while the codec is online and lists at least one touch panel with the Controller role (a Navigator) and
-        /// every one it lists is connected. One Navigator that has lost its connection makes this false. Matched by role, not MAC address, so replacing a Navigator needs no
+        /// True while the codec is online and lists at least one Navigator (a touch panel in the Controller role, or in
+        /// PersistentWebApp during a PWA lockout, or with no role yet) and every one it lists is connected. A Scheduler
+        /// panel is not a Navigator. One Navigator that has lost its connection makes this false. Matched by role, not MAC address, so replacing a Navigator needs no
         /// config change. The Navigator has no connection of its own; it is a peripheral of the codec, so the codec
         /// is the only source of its state. A Scheduler panel is a different role and does not count.
         /// </summary>
@@ -47,11 +48,22 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec.UserInterface.Navigator
 
             AppUrlFeedback = new StringFeedback("appUrl", () => appUrl);
 
-            IsOnline = new BoolFeedback("isOnline", IsNavigatorConnectedToCodec);
+            // What IsOnline reports is the debounced reading (see OnlineDebouncer), so a brief offline reading, as when the
+            // panel is switched between modes, doesn't flap the feedback.
+            onlineState = new OnlineDebouncer(OfflineDebounce, OnPublishedOnlineChanged);
+            IsOnline = new BoolFeedback("isOnline", () => onlineState.Value);
         }
 
         /// <summary>
-        /// True when the codec is online and all the Controller-role touch panels it lists are connected.
+        /// How long the Navigator must look offline before IsOnline reports it. Going online is reported at once. A real
+        /// loss of the panel shows in the codec's status about 20 s after it happens, so this adds to that.
+        /// </summary>
+        private static readonly TimeSpan OfflineDebounce = TimeSpan.FromSeconds(10);
+
+        private readonly OnlineDebouncer onlineState;
+
+        /// <summary>
+        /// True when the codec is online and all the Navigator touch panels it lists are connected.
         /// </summary>
         private bool IsNavigatorConnectedToCodec()
         {
@@ -61,7 +73,7 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec.UserInterface.Navigator
                 if (codec == null || codec.CommunicationMonitor?.IsOnline != true)
                     return false;
 
-                return PeripheralTracker.AreTouchPanelsConnected(codec.ConnectedPeripherals, PeripheralTracker.ControllerRole);
+                return PeripheralTracker.AreTouchPanelsConnected(codec.ConnectedPeripherals, PeripheralTracker.NavigatorRoles.ToArray());
             }
             catch (Exception ex)
             {
@@ -71,15 +83,20 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec.UserInterface.Navigator
             }
         }
 
-        // 0 offline, 1 online, -1 not logged yet.
-        private int lastLoggedOnline = -1;
+        // 0 offline, 1 online, -1 not read yet.
+        private int lastReading = -1;
 
+        /// <summary>
+        /// Reads the codec's current state of the Navigator and hands it to the debouncer, which decides what IsOnline
+        /// reports. Called when the codec's peripherals or its connection change.
+        /// </summary>
         private void RefreshOnline()
         {
             try
             {
-                IsOnline.FireUpdate();
-                LogOnlineChange(IsOnline.BoolValue);
+                var reading = IsNavigatorConnectedToCodec();
+                LogReading(reading);
+                onlineState.Update(reading);
             }
             catch (Exception ex)
             {
@@ -88,15 +105,32 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec.UserInterface.Navigator
         }
 
         /// <summary>
-        /// Logs the online state when it changes (and once at the start), with the touch panels the codec lists. A change
-        /// is rare (a Navigator plugged in or out, or the codec connection lost), and the line is what you read on the
-        /// console to see when the codec reported it. At Debug, so it stays out of normal runtime logging; raise the
-        /// sink's level (<c>appdebug</c>) to read it.
+        /// Called by the debouncer when the state IsOnline reports changes: the feedback is updated and the change logged.
         /// </summary>
-        private void LogOnlineChange(bool online)
+        private void OnPublishedOnlineChanged(bool online)
+        {
+            try
+            {
+                IsOnline.FireUpdate();
+                this.LogDebug("Navigator is reported {state}", online ? "online" : "offline");
+            }
+            catch (Exception ex)
+            {
+                this.LogError("Updating IsOnline failed: {message}", ex.Message);
+            }
+        }
+
+        /// <summary>
+        /// Logs the reading when it changes (and once at the start), with the touch panels the codec lists, and, when it
+        /// is offline, that the report waits out the debounce. A change is rare (a Navigator plugged in or out, a mode
+        /// switch, or the codec connection lost), and the line is what you read on the console to see when the codec
+        /// reported it, and how long a brief reading lasted. At Debug, so it stays out of normal runtime logging; raise
+        /// the sink's level (<c>appdebug</c>) to read it.
+        /// </summary>
+        private void LogReading(bool online)
         {
             var now = online ? 1 : 0;
-            if (Interlocked.Exchange(ref lastLoggedOnline, now) == now)
+            if (Interlocked.Exchange(ref lastReading, now) == now)
                 return;
 
             var panels = Parent?.ConnectedPeripherals
@@ -104,10 +138,11 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec.UserInterface.Navigator
                 .Select(p => $"{p.Id} {p.Role ?? "no role"} {p.Status}")
                 .ToList();
 
-            this.LogDebug("Navigator is {state}; codec {codecState}; touch panels listed: {panels}",
+            this.LogDebug("Navigator reads {state}; codec {codecState}; touch panels listed: {panels}{wait}",
                 online ? "online" : "offline",
                 Parent?.CommunicationMonitor?.IsOnline == true ? "online" : "offline",
-                panels == null || panels.Count == 0 ? "none" : string.Join(", ", panels));
+                panels == null || panels.Count == 0 ? "none" : string.Join(", ", panels),
+                online ? string.Empty : $"; reported offline after {OfflineDebounce.TotalSeconds:0} s if that holds");
         }
 
         private void HandleCodecReady(object sender, IsReadyEventArgs e)

@@ -39,9 +39,11 @@ public class PeripheralTrackerTests
         return tracker;
     }
 
-    // Online means at least one touch panel with the role is listed and every one listed is connected.
-    private static bool Connected(PeripheralTracker tracker, string role = Controller) =>
-        PeripheralTracker.AreTouchPanelsConnected(tracker.Snapshot(), role);
+    // Online means at least one touch panel with one of the roles is listed and every one listed is connected. With no
+    // roles named, they are the Navigator's: Controller, PersistentWebApp and NotSet.
+    private static bool Connected(PeripheralTracker tracker, params string[] roles) =>
+        PeripheralTracker.AreTouchPanelsConnected(tracker.Snapshot(),
+            roles.Length == 0 ? PeripheralTracker.NavigatorRoles.ToArray() : roles);
 
     [Fact]
     public void A_Connected_Controller_Touch_Panel_Is_Online()
@@ -112,15 +114,77 @@ public class PeripheralTrackerTests
     }
 
     [Fact]
-    public void A_Panel_That_Reports_No_Role_Counts_As_A_Controller_Only()
+    public void A_Panel_That_Reports_No_Role_Yet_Counts_As_A_Navigator_But_Not_As_A_Scheduler()
     {
         var tracker = With(Device("1001", role: null));
 
-        Connected(tracker, Controller).Should().BeTrue("RoomOS versions without the field only had controllers");
+        Connected(tracker).Should().BeTrue("the codec reports a panel's role after the rest of it");
         Connected(tracker, Scheduler).Should().BeFalse();
+        Connected(tracker, Controller).Should().BeFalse("named strictly, a panel with no role is not a Controller");
     }
 
-    // ---- Several Navigators: every one must be connected ---------------------------------------------------------
+    // ---- Modes are exclusive: a lockout switches the Navigator between Controller and PersistentWebApp ----------
+
+    [Fact]
+    public void The_Navigator_Roles_Are_Controller_PersistentWebApp_And_NotSet()
+    {
+        PeripheralTracker.NavigatorRoles.Should().Equal("Controller", "PersistentWebApp", "NotSet");
+    }
+
+    [Fact]
+    public void A_Navigator_In_Persistent_Web_App_Mode_Is_Still_Online()
+    {
+        var tracker = With(Device("1001", role: "PersistentWebApp"));
+
+        Connected(tracker).Should().BeTrue();
+        Connected(tracker, Controller).Should().BeFalse("the codec's modes are exclusive: it is not in Controller mode now");
+    }
+
+    [Fact]
+    public void A_Lockout_Switching_The_Mode_And_Back_Never_Makes_The_Navigator_Look_Offline()
+    {
+        var tracker = With(Device("1001", role: "Controller"));
+        Connected(tracker).Should().BeTrue();
+
+        tracker.Apply(Peripherals("""{ "ConnectedDevice": [ { "id": "1001", "Role": { "Value": "PersistentWebApp" } } ] }""")).Should().BeTrue();
+        Connected(tracker).Should().BeTrue("the lockout puts the Navigator in PersistentWebApp, which is still the Navigator");
+
+        tracker.Apply(Peripherals("""{ "ConnectedDevice": [ { "id": "1001", "Role": { "Value": "Controller" } } ] }""")).Should().BeTrue();
+        Connected(tracker).Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_Navigator_In_Persistent_Web_App_Mode_That_Loses_Its_Connection_Is_Offline()
+    {
+        var tracker = With(Device("1001", role: "PersistentWebApp"));
+
+        tracker.Apply(Peripherals("""{ "ConnectedDevice": [ { "id": "1001", "Status": { "Value": "LostConnection" } } ] }"""));
+
+        Connected(tracker).Should().BeFalse();
+    }
+
+    [Fact]
+    public void A_Scheduler_Is_Not_A_Navigator_In_Any_Mode()
+    {
+        var tracker = With(Device("1002", role: "Scheduler"));
+
+        Connected(tracker).Should().BeFalse();
+        Connected(tracker, Scheduler).Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("CameraAuto")]
+    [InlineData("CameraManual")]
+    [InlineData("CameraSpeakerTrackPrimary")]
+    [InlineData("CameraSpeakerTrackSecondary")]
+    public void An_External_Camera_Never_Counts_Whatever_Its_Role_Or_Status(string cameraRole)
+    {
+        var navigator = Device("1001", role: "Controller");
+        var camera = Device("2001", type: "Camera", role: cameraRole, mac: "AA:AA:AA:AA:AA:AA", status: "LostConnection");
+
+        Connected(With(navigator, camera)).Should().BeTrue("a camera that has lost its connection is not the Navigator");
+        Connected(With(camera)).Should().BeFalse("a camera is not a touch panel");
+    }
 
     [Fact]
     public void With_Several_Controllers_All_Connected_Is_Online()

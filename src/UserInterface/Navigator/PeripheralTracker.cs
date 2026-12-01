@@ -55,11 +55,30 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec.UserInterface.Navigator
         /// <summary>The <c>Status</c> the codec reports while a peripheral is connected.</summary>
         public const string ConnectedStatus = "Connected";
 
-        /// <summary>The <c>Role</c> of a touch panel that controls the room: the Navigator.</summary>
+        /// <summary>The <c>Role</c> of a touch panel that controls the room: the Navigator in its normal mode.</summary>
         public const string ControllerRole = "Controller";
+
+        /// <summary>
+        /// The <c>Role</c> of a touch panel in persistent web app mode, which the PWA lockout switches the Navigator
+        /// into. The codec's modes are exclusive: a panel in this mode is not in <see cref="ControllerRole"/>, though it
+        /// is still the room's Navigator.
+        /// </summary>
+        public const string PersistentWebAppRole = "PersistentWebApp";
 
         /// <summary>The <c>Role</c> of a touch panel that only shows the room's schedule.</summary>
         public const string SchedulerRole = "Scheduler";
+
+        /// <summary>The <c>Role</c> the codec reports before a panel has one (and what a missing role means).</summary>
+        public const string NotSetRole = "NotSet";
+
+        /// <summary>
+        /// The roles a room's Navigator has: Controller, PersistentWebApp (during a PWA lockout) and NotSet (a panel
+        /// that has just connected and has no role yet). The codec's other roles are a Scheduler and the camera roles
+        /// (<c>CameraAuto</c>, <c>CameraManual</c>, <c>CameraSpeakerTrackPrimary</c>, <c>CameraSpeakerTrackSecondary</c>),
+        /// which a touch panel does not have.
+        /// </summary>
+        public static readonly IReadOnlyList<string> NavigatorRoles =
+            new[] { ControllerRole, PersistentWebAppRole, NotSetRole };
 
         private readonly object _sync = new object();
         private readonly Dictionary<string, Entry> _items = new Dictionary<string, Entry>(StringComparer.Ordinal);
@@ -116,16 +135,17 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec.UserInterface.Navigator
         }
 
         /// <summary>
-        /// True when at least one touch panel with <paramref name="role"/> is listed and every one listed is connected.
+        /// True when at least one touch panel with any of <paramref name="roles"/> is listed and every one listed is
+        /// connected.
         /// One that has lost its connection (the codec reports <c>LostConnection</c> for about a minute, then removes
         /// it from the list) makes the answer false while it is listed. Once the codec has removed a panel it can no
         /// longer be seen, so a room with several panels reads as healthy while the rest are connected. How many panels
         /// a room should have is the codec's own setting (<c>Peripherals Profile TouchPanels</c>), not read here.
         /// Matched by role, not by hardware address: a replaced panel has a new MAC address but the same role, so it
-        /// counts as soon as it connects. A panel that reports no role counts as a <see cref="ControllerRole"/>
-        /// (RoomOS versions without the field only had controllers) and never as any other role.
+        /// counts as soon as it connects. A panel that reports no role counts as <see cref="NotSetRole"/>: the codec
+        /// reports a panel's role after the rest of it, and RoomOS versions without the field never report one.
         /// </summary>
-        public static bool AreTouchPanelsConnected(IEnumerable<PeripheralInfo>? peripherals, string role)
+        public static bool AreTouchPanelsConnected(IEnumerable<PeripheralInfo>? peripherals, params string[] roles)
         {
             if (peripherals == null)
                 return false;
@@ -133,19 +153,19 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec.UserInterface.Navigator
             var panels = peripherals
                 .Where(p => p != null
                             && string.Equals(p.Type?.Trim(), TouchPanelType, StringComparison.OrdinalIgnoreCase)
-                            && HasRole(p, role))
+                            && HasRole(p, roles))
                 .ToList();
 
             return panels.Count > 0
                    && panels.All(p => string.Equals(p.Status?.Trim(), ConnectedStatus, StringComparison.OrdinalIgnoreCase));
         }
 
-        private static bool HasRole(PeripheralInfo panel, string role)
+        private static bool HasRole(PeripheralInfo panel, string[]? roles)
         {
             var reported = panel.Role?.Trim();
             if (string.IsNullOrEmpty(reported))
-                return string.Equals(role?.Trim(), ControllerRole, StringComparison.OrdinalIgnoreCase);
-            return string.Equals(reported, role?.Trim(), StringComparison.OrdinalIgnoreCase);
+                reported = NotSetRole;
+            return roles != null && roles.Any(r => string.Equals(reported, r?.Trim(), StringComparison.OrdinalIgnoreCase));
         }
 
         private void ApplyItem(JObject item)
