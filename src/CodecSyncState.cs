@@ -467,6 +467,10 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
             // re-syncs (on RS-232 there is no socket disconnect to stop them).
             _parent.StopRefreshTimers();
 
+            // The new session's feedback registrations start empty, and a serial session restarts with no socket change
+            // to say so: what was known about the connected peripherals is not known any more.
+            _parent.ClearPeripherals();
+
             // Bumped last (a full fence): a reader that sees the new number also sees the flags cleared above.
             System.Threading.Interlocked.Increment(ref _sessionGeneration);
         }

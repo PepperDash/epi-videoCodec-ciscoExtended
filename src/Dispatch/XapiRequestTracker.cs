@@ -82,6 +82,19 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
             }
         }
 
+        /// <summary>
+        /// True when the request with this id, of this kind, is still waiting for its reply. Completes nothing, so a
+        /// handler can ask how to read a reply before it reads it, and complete the request afterwards.
+        /// </summary>
+        public bool IsPending(string? id, string kind)
+        {
+            if (string.IsNullOrEmpty(id) || id == Guid.Empty.ToString())
+                return false;
+
+            lock (_lock)
+                return _pending.TryGetValue(id!, out var pending) && pending.Kind == kind;
+        }
+
         /// <summary>All requests still waiting for a reply.</summary>
         public int PendingCount()
         {
