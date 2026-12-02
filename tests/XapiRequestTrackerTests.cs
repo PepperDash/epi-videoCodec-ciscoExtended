@@ -163,6 +163,46 @@ public class XapiRequestTrackerTests
     }
 
     [Fact]
+    public void IsPending_Says_A_Request_Of_That_Kind_Is_Waiting_Without_Completing_It()
+    {
+        var t = New();
+        var id = t.Begin("sync.xstatus");
+
+        t.IsPending(id, "sync.xstatus").Should().BeTrue();
+        t.IsPending(id, "sync.xstatus").Should().BeTrue("asking does not complete it");
+        t.PendingCount("sync.xstatus").Should().Be(1);
+
+        t.TryComplete(id, out _).Should().BeTrue();
+        t.IsPending(id, "sync.xstatus").Should().BeFalse("it was completed");
+    }
+
+    [Fact]
+    public void IsPending_Is_False_For_Another_Kind_An_Unknown_Id_And_No_Id()
+    {
+        var t = New();
+        var id = t.Begin("peripherals.xstatus");
+
+        t.IsPending(id, "sync.xstatus").Should().BeFalse("a request of another kind");
+        t.IsPending(Guid.NewGuid().ToString(), "peripherals.xstatus").Should().BeFalse();
+        t.IsPending(null, "peripherals.xstatus").Should().BeFalse();
+        t.IsPending("", "peripherals.xstatus").Should().BeFalse();
+        t.IsPending(Guid.Empty.ToString(), "peripherals.xstatus").Should().BeFalse();
+    }
+
+    [Fact]
+    public void IsPending_Is_False_Once_A_Request_Has_Expired()
+    {
+        var now = new DateTime(2026, 12, 1, 12, 0, 0, DateTimeKind.Utc);
+        var t = New(() => now);
+        var id = t.Begin("peripherals.xstatus");
+
+        now = now.AddSeconds(21);
+        t.Expire();
+
+        t.IsPending(id, "peripherals.xstatus").Should().BeFalse();
+    }
+
+    [Fact]
     public void Timeout_Must_Be_Positive()
     {
         ((Action)(() => new XapiRequestTracker(TimeSpan.Zero))).Should().Throw<ArgumentOutOfRangeException>();
