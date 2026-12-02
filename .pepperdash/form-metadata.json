@@ -1,0 +1,31 @@
+{
+  "$schema": "https://raw.githubusercontent.com/PepperDash/workflow-templates/main/schemas/pepperdash-form-metadata.v1.schema.json",
+  "typeNames": {
+    "cameramanager": {
+      "propertyMetadata": {
+        "properties": {
+          "roomCombinerKey": {
+            "schemaId": "#root/propertiesConfig/roomCombinerConfig/roomCombinerKey",
+            "formElement": "SelectInputText",
+            "items": {
+              "dataset": "devices"
+            }
+          }
+        }
+      }
+    },
+    "ciscocameramanager": {
+      "propertyMetadata": {
+        "properties": {
+          "roomCombinerKey": {
+            "schemaId": "#root/propertiesConfig/roomCombinerConfig/roomCombinerKey",
+            "formElement": "SelectInputText",
+            "items": {
+              "dataset": "devices"
+            }
+          }
+        }
+      }
+    }
+  }
+}
