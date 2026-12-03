@@ -5,17 +5,21 @@ using PepperDash.Essentials.Core;
 namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 {
     /// <summary>
-    /// The codec's communication monitor, which can also be held in error (#115). The base monitor
+    /// The codec's communication monitor, which can also be held in error (#115, #116). The base monitor
     /// counts any received text as a good reply, and at a serial login prompt the codec echoes
     /// whatever is typed, so the device stayed IsOk with no session. While held, the monitor sends no
-    /// polls and ignores received text.
+    /// polls, ignores received text and stays InError.
     /// </summary>
     public class CiscoCommunicationMonitor : GenericCommunicationMonitor
     {
+        // Hold, release and the re-assert below all take this lock, so a release can't race them.
+        private readonly object _holdLock = new object();
+
         public CiscoCommunicationMonitor(IKeyed parent, IBasicCommunication client, long pollTime,
             long warningTime, long errorTime, Action pollAction)
             : base(parent, client, pollTime, warningTime, errorTime, pollAction)
         {
+            StatusChange += KeepErrorWhileHeld;
         }
 
         /// <summary>True while <see cref="HoldInError"/> is in effect.</summary>
@@ -24,33 +28,62 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
         /// <summary>Stops polling and reports InError until <see cref="ReleaseHold"/>.</summary>
         public void HoldInError()
         {
-            if (IsHeld)
-                return;
+            lock (_holdLock)
+            {
+                if (IsHeld)
+                    return;
 
-            IsHeld = true;
-            Stop();
-            Status = MonitorStatus.InError;
+                IsHeld = true;
+                Stop();
+                Status = MonitorStatus.InError;
+            }
         }
 
         /// <summary>Resumes polling; the next reply sets the status again.</summary>
         public void ReleaseHold()
         {
-            if (!IsHeld)
-                return;
+            lock (_holdLock)
+            {
+                if (!IsHeld)
+                    return;
 
-            IsHeld = false;
-            Status = MonitorStatus.StatusUnknown;
-            Start();
+                IsHeld = false;
+                Status = MonitorStatus.StatusUnknown;
+                Start();
+            }
         }
 
         /// <inheritdoc />
         public override void Start()
         {
-            // Activation or a reconnect must not restart polling into a login prompt.
-            if (IsHeld)
+            lock (_holdLock)
+            {
+                // Activation or a reconnect must not restart polling into a login prompt.
+                if (IsHeld)
+                    return;
+
+                base.Start();
+            }
+        }
+
+        // Stop() unsubscribes the base receive handler, but can't cancel a receive event already in
+        // flight. That handler (private in Essentials) sets IsOk, and with polling stopped nothing
+        // would ever set InError again. So while held, any other status is put back to InError at
+        // once. The handler resets the error timers after setting IsOk; if they fire later, their
+        // warning or error status comes through here too and ends as InError.
+        private void KeepErrorWhileHeld(object sender, MonitorStatusChangeEventArgs e)
+        {
+            if (e.Status == MonitorStatus.InError)
                 return;
 
-            base.Start();
+            lock (_holdLock)
+            {
+                if (!IsHeld)
+                    return;
+
+                StopErrorTimers();
+                Status = MonitorStatus.InError;
+            }
         }
     }
 }
