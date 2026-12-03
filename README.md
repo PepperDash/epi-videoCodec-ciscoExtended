@@ -275,6 +275,69 @@ Provided under MIT license
 }
 ```
 
+### RS-232 control and serial login
+
+To control the codec over RS-232, use a `com` control block (115200 8N1 by default on the codec):
+
+```json
+"control": {
+  "method": "com",
+  "controlPortDevKey": "processor",
+  "controlPortNumber": 1,
+  "comParams": {
+    "protocol": "RS232",
+    "baudRate": 115200,
+    "dataBits": 8,
+    "stopBits": 1,
+    "parity": "None",
+    "hardwareHandshake": "None",
+    "softwareHandshake": "None"
+  }
+}
+```
+
+If the codec has `xConfiguration SerialPort LoginRequired: On`, put a codec user account in
+`tcpSshProperties`, the same object SSH control uses. Essentials requires `address` and `port` in that
+object even for `com` control; use the codec's address and `22` (they aren't used over RS-232).
+
+```json
+"control": {
+  "method": "com",
+  "controlPortDevKey": "processor",
+  "controlPortNumber": 1,
+  "comParams": { "protocol": "RS232", "baudRate": 115200, "dataBits": 8, "stopBits": 1, "parity": "None", "hardwareHandshake": "None", "softwareHandshake": "None" },
+  "tcpSshProperties": {
+    "address": "TODO_CODEC_ADDRESS",
+    "port": 22,
+    "username": "TODO_CODEC_USERNAME",
+    "password": "TODO_CODEC_PASSWORD"
+  }
+}
+```
+
+The password can come from the Essentials secrets provider instead of the config file, as for any other
+property: `"password": { "secret": { "provider": "default", "key": "<secret key>" } }`, with the value
+stored on the processor using `setsecret default <secret key> <password>` (the console command splits on
+spaces, so the password can't contain one).
+
+- The plugin answers the codec's `login:` and `Password:` prompts, then syncs as usual. It logs in again
+  whenever the codec restarts its serial session (for example after a reboot or a configuration change).
+- If the codec rejects the credentials, the plugin stops after **one** attempt, logs an error and reports
+  the device's communication status as an error straight away, so it never locks the account. Fix the
+  credentials and restart the program to try again.
+- Without a username and password, the plugin stops sending at the prompt, logs an error asking for
+  credentials or for `LoginRequired: Off`, and reports a communication error straight away.
+- In either case the status clears and the plugin re-syncs as soon as the codec's session is logged in
+  again (for example after `LoginRequired` is set to `Off`).
+- With `LoginRequired: Off` the credentials are never sent.
+
+> **Known limitation: serial login password in stream debug output.** When credentials are configured for
+> RS-232 control and Tx stream debugging is on for the codec's COM port
+> (`setdevicestreamdebug <key>-com tx` or `both`), the password is printed in plain text on the processor
+> console at each login (program start, codec reboot, or when the codec restarts its serial session).
+> Essentials prints stream debug output to the console, not to its log files. Turn Tx stream debugging off
+> before a login, or change the codec password after troubleshooting. SSH control is not affected.
+
 ## Navigator
 
 Place your custom icon .png files in the /user/programX/navigatorIcons/ folder.
