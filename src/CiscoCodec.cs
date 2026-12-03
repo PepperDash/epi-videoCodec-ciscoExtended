@@ -748,7 +748,8 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 
 		// RS-232 login (#115, #116). Null unless the codec is controlled over a COM port.
 		private SerialLoginDetector _serialLogin;
-		private CiscoSerialLoginConfig _serialLoginConfig;
+		private string _serialLoginUsername;
+		private string _serialLoginPassword;
 		private volatile bool _atSerialLoginPrompt;
 		private SerialLoginStep _serialLoginStep;
 		private bool _serialLoginFailed;
@@ -1057,17 +1058,21 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 			// behind the lines already received.
 			if (Communication is ComPortController)
 			{
-				_serialLoginConfig = props.SerialLogin;
+				// The codec account comes from control.tcpSshProperties, as for SSH control; Essentials
+				// has already replaced any secrets-provider reference there with its value.
+				var sshProperties = CommFactory.GetControlPropertiesConfig(config)?.TcpSshProperties;
+				_serialLoginUsername = sshProperties?.Username;
+				_serialLoginPassword = sshProperties?.Password;
 				_serialLogin = new SerialLoginDetector();
 				_serialLogin.SignalReceived += signal =>
 					_receiveQueue.Enqueue(new ProcessStringMessage(signal.ToString(), _ => OnSerialLoginSignal(signal)));
 				Communication.TextReceived += (sender, args) => _serialLogin.Feed(args.Text);
 
-				if (_serialLoginConfig != null && _serialLoginConfig.IsComplete)
+				if (HasSerialLoginCredentials)
 					this.LogWarning(
-						"Serial login credentials are configured. While Tx stream debugging is on for this port, the password is shown in the log at each RS-232 login.");
-				else if (_serialLoginConfig != null)
-					this.LogError("serialLogin needs both a username and a password; the plugin won't log in over RS-232.");
+						"Serial login credentials are configured (control.tcpSshProperties). While Tx stream debugging is on for this port, the password is shown in the log at each RS-232 login.");
+				else if (!string.IsNullOrEmpty(_serialLoginUsername) || !string.IsNullOrEmpty(_serialLoginPassword))
+					this.LogError("control.tcpSshProperties needs both a username and a password for the RS-232 login; the plugin won't log in over RS-232.");
 			}
 
 			CallHistory = new CodecCallHistory();
@@ -2479,11 +2484,11 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 		// ---- RS-232 login (#115, #116) ------------------------------------------------------------
 		// With xConfiguration SerialPort LoginRequired: On the serial session drops to a login prompt,
 		// where anything sent is taken as a username or password and repeated failures lock the
-		// account. At a prompt the plugin stops sending and resets the sync. With serialLogin
-		// credentials it answers the prompts once; without them, or after one rejected attempt, it
-		// stays silent (the comm monitor then reports the codec offline) until the session is logged
-		// in again (the "*r Login successful" banner, any text-mode output or JSON) or the program
-		// restarts.
+		// account. At a prompt the plugin stops sending and resets the sync. With a username and
+		// password in control.tcpSshProperties it answers the prompts once; without them, or after one
+		// rejected attempt, it stays silent and holds the comm monitor in error until the session is
+		// logged in again (the "*r Login successful" banner, any text-mode output or JSON) or the
+		// program restarts.
 
 		// Several "login:" prompts can arrive back to back (each empty line gets one). The username
 		// is sent once the prompts have stopped for this long, so a second copy isn't taken as the
@@ -2511,7 +2516,7 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 			SendTextWithoutQueue(pollString);
 		}
 
-		private bool HasSerialLoginCredentials => _serialLoginConfig != null && _serialLoginConfig.IsComplete;
+		private bool HasSerialLoginCredentials => !string.IsNullOrEmpty(_serialLoginUsername) && !string.IsNullOrEmpty(_serialLoginPassword);
 
 		// Runs on the receive queue.
 		private void OnSerialLoginSignal(SerialLoginSignal signal)
@@ -2534,7 +2539,7 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 					if (_serialLoginStep != SerialLoginStep.UsernameSent)
 						return; // not our login (e.g. left from before a restart): wait for a new prompt
 					_serialLoginStep = SerialLoginStep.PasswordSent;
-					SendSerialLoginText(_serialLoginConfig.Password);
+					SendSerialLoginText(_serialLoginPassword);
 					this.LogDebug("Sent the RS-232 login password.");
 					return;
 
@@ -2543,8 +2548,8 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 					{
 						_serialLoginFailed = true;
 						this.LogError(
-							"The codec rejected the RS-232 login for user {username}. Check serialLogin in the config. To avoid locking the account, the plugin won't try again until the program restarts.",
-							_serialLoginConfig.Username);
+							"The codec rejected the RS-232 login for user {username}. Check the username and password in control.tcpSshProperties. To avoid locking the account, the plugin won't try again until the program restarts.",
+							_serialLoginUsername);
 					}
 					else
 					{
@@ -2591,8 +2596,8 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 				return;
 
 			_serialLoginStep = SerialLoginStep.UsernameSent;
-			this.LogInformation("Logging in over RS-232 as {username}.", _serialLoginConfig.Username);
-			SendSerialLoginText(_serialLoginConfig.Username);
+			this.LogInformation("Logging in over RS-232 as {username}.", _serialLoginUsername);
+			SendSerialLoginText(_serialLoginUsername);
 		}
 
 		// Bypasses the prompt gate in SendTextWithoutQueue. The plugin never logs the text; Essentials'
@@ -2614,10 +2619,10 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 			_atSerialLoginPrompt = true;
 
 			if (HasSerialLoginCredentials && !_serialLoginFailed)
-				this.LogInformation("The RS-232 session is at a login prompt (xConfiguration SerialPort LoginRequired: On); logging in with the serialLogin credentials.");
+				this.LogInformation("The RS-232 session is at a login prompt (xConfiguration SerialPort LoginRequired: On); logging in with the control.tcpSshProperties credentials.");
 			else if (!_serialLoginFailed)
 				this.LogError(
-					"The RS-232 session is at a login prompt (xConfiguration SerialPort LoginRequired: On) and no serialLogin credentials are configured. The plugin has stopped sending to the codec rather than lock out its serial login. Add serialLogin to the config, or set SerialPort LoginRequired to Off on the codec; the plugin re-syncs when the session comes back.");
+					"The RS-232 session is at a login prompt (xConfiguration SerialPort LoginRequired: On) and no credentials are configured. The plugin has stopped sending to the codec rather than lock out its serial login. Add the codec username and password to control.tcpSshProperties, or set SerialPort LoginRequired to Off on the codec; the plugin re-syncs when the session comes back.");
 
 			ResetJsonReceiveState("serial login prompt");
 			SyncState.CodecDisconnected();
@@ -4835,7 +4840,7 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 					&& !HasSerialLoginCredentials
 					&& string.Equals((string)configurationToken.SelectToken("SerialPort.LoginRequired.Value"), "On", StringComparison.OrdinalIgnoreCase))
 					this.LogWarning(
-						"The codec has xConfiguration SerialPort LoginRequired: On and no serialLogin credentials are configured. The plugin can't log in over RS-232; add serialLogin to the config or set LoginRequired to Off.");
+						"The codec has xConfiguration SerialPort LoginRequired: On and no credentials are configured. The plugin can't log in over RS-232; add the codec username and password to control.tcpSshProperties or set LoginRequired to Off.");
 
 				if (SyncState.InitialConfigurationMessageWasReceived)
 					return;

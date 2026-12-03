@@ -82,25 +82,6 @@
             },
             "x-apidog-orders": ["available"]
           },
-          "serialLogin": {
-            "$id": "#root/properties/serialLogin",
-            "title": "Serial Login",
-            "description": "Codec user account for the RS-232 login prompt (xConfiguration SerialPort LoginRequired: On). Used only with com control.",
-            "type": "object",
-            "required": ["username", "password"],
-            "properties": {
-              "username": {
-                "$id": "#root/properties/serialLogin/username",
-                "title": "Username",
-                "type": "string"
-              },
-              "password": {
-                "$id": "#root/properties/serialLogin/password",
-                "title": "Password",
-                "type": "string"
-              }
-            }
-          },
           "communicationMonitorProperties": {
             "$id": "#root/properties/communicationMonitorProperties",
             "title": "Communicationmonitorproperties",
@@ -276,25 +257,6 @@
                 "type": "boolean",
                 "examples": [true],
                 "default": true
-              }
-            }
-          },
-          "serialLogin": {
-            "$id": "#root/properties/serialLogin",
-            "title": "Serial Login",
-            "description": "Codec user account for the RS-232 login prompt (xConfiguration SerialPort LoginRequired: On). Used only with com control.",
-            "type": "object",
-            "required": ["username", "password"],
-            "properties": {
-              "username": {
-                "$id": "#root/properties/serialLogin/username",
-                "title": "Username",
-                "type": "string"
-              },
-              "password": {
-                "$id": "#root/properties/serialLogin/password",
-                "title": "Password",
-                "type": "string"
               }
             }
           },
