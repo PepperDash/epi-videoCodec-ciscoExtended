@@ -869,6 +869,15 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 		private string _serialLoginPassword;
 		private SerialLoginStep _serialLoginStep;
 		private bool _serialLoginFailed;
+
+		// Set on the port thread as soon as the detector sees a login prompt (or a login result), so
+		// no plugin write reaches the prompt while the signal waits on the receive queue. Checked
+		// inside _sendLock right before each write; cleared when the session is logged in again.
+		private volatile bool _serialTransmitBlocked;
+
+		// Each login: prompt gets a new number; a queued username send for an older prompt is dropped.
+		// Only read and written on the receive queue.
+		private int _serialLoginPromptGeneration;
 		private CTimer _serialLoginUsernameTimer;
 
 		private enum SerialLoginStep
@@ -1209,7 +1218,15 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 
 				_serialLogin = new SerialLoginDetector();
 				_serialLogin.SignalReceived += signal =>
+				{
+					// Close the transmit gate now, on the port thread. Taking the send lock means no write
+					// that hasn't started yet goes out after this returns.
+					lock (_sendLock)
+					{
+						_serialTransmitBlocked = true;
+					}
 					_receiveQueue.Enqueue(new ProcessStringMessage(signal.ToString(), _ => OnSerialLoginSignal(signal)));
+				};
 				Communication.TextReceived += (sender, args) => _serialLogin.Feed(args.Text);
 
 				if (HasSerialLoginCredentials)
@@ -2920,7 +2937,7 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 				return;
 
 			// At a serial login prompt anything sent is taken as a username or password (#115).
-			if (_atSerialLoginPrompt)
+			if (_serialTransmitBlocked || _atSerialLoginPrompt)
 			{
 				this.LogVerbose("Not sent, the RS-232 session is at a login prompt: {command}", command);
 				return;
@@ -2945,6 +2962,13 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 				// Skip writes while the connection is down or being torn down (always true on RS-232).
 				if (!Communication.IsConnected)
 					return;
+
+				// Checked again under the lock: a prompt may have been seen while this write waited.
+				if (_serialTransmitBlocked)
+				{
+					this.LogVerbose("Not sent, the RS-232 session is at a login prompt: {command}", command);
+					return;
+				}
 
 				Communication.SendText(normalized + Delimiter);
 			}
@@ -3000,8 +3024,11 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 						return;
 					// A new "login:" means any username sent earlier was used up by an empty line.
 					_serialLoginStep = SerialLoginStep.None;
+					// A username send already queued by an earlier prompt's timer can't be cancelled by
+					// replacing the timer, so each send carries its prompt's number and only the latest runs.
+					var generation = ++_serialLoginPromptGeneration;
 					ReplaceTimer(ref _serialLoginUsernameTimer, new CTimer(
-						_ => _receiveQueue.Enqueue(new ProcessStringMessage("serial login username", __ => SendSerialLoginUsername())),
+						_ => _receiveQueue.Enqueue(new ProcessStringMessage("serial login username", __ => SendSerialLoginUsername(generation))),
 						SerialLoginUsernameDelayMs));
 					return;
 
@@ -3043,8 +3070,11 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 		}
 
 		// Runs on the receive queue.
-		private void SendSerialLoginUsername()
+		private void SendSerialLoginUsername(int generation)
 		{
+			if (generation != _serialLoginPromptGeneration)
+				return; // a newer login: prompt arrived; its own quiet period decides
+
 			if (!_atSerialLoginPrompt || _serialLoginFailed || !HasSerialLoginCredentials
 				|| _serialLoginStep != SerialLoginStep.None)
 				return;
@@ -3109,6 +3139,8 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 				return;
 
 			_atSerialLoginPrompt = false;
+			_serialTransmitBlocked = false;
+			_serialLoginPromptGeneration++;
 			_serialLoginUsernameTimer?.Stop();
 			(CommunicationMonitor as CiscoCommunicationMonitor)?.ReleaseHold();
 
