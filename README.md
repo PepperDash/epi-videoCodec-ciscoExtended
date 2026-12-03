@@ -275,6 +275,51 @@ Provided under MIT license
 }
 ```
 
+### RS-232 control and serial login
+
+To control the codec over RS-232, use a `com` control block (115200 8N1 by default on the codec):
+
+```json
+"control": {
+  "method": "com",
+  "controlPortDevKey": "processor",
+  "controlPortNumber": 1,
+  "comParams": {
+    "protocol": "RS232",
+    "baudRate": 115200,
+    "dataBits": 8,
+    "stopBits": 1,
+    "parity": "None",
+    "hardwareHandshake": "None",
+    "softwareHandshake": "None"
+  }
+}
+```
+
+If the codec has `xConfiguration SerialPort LoginRequired: On`, add `serialLogin` to the device properties
+with a codec user account:
+
+```json
+"serialLogin": {
+  "username": "TODO_CODEC_USERNAME",
+  "password": "TODO_CODEC_PASSWORD"
+}
+```
+
+- The plugin answers the codec's `login:` and `Password:` prompts, then syncs as usual. It logs in again
+  whenever the codec restarts its serial session (for example after a reboot or a configuration change).
+- If the codec rejects the credentials, the plugin stops after **one** attempt and logs an error, so it
+  never locks the account. Fix the credentials and restart the program to try again.
+- Without `serialLogin`, the plugin stops sending at the prompt and logs an error asking for credentials or
+  for `LoginRequired: Off`.
+- `serialLogin` is ignored for SSH control, and has no effect when `LoginRequired` is `Off`.
+
+> **Known limitation: serial login password in stream debug output.** When `serialLogin` is configured and
+> Tx stream debugging is on for the codec's COM port (`setdevicestreamdebug <key>-com tx` or `both`), the
+> password is written in plain text to the console and the processor log at each login (program start,
+> codec reboot, or when the codec restarts its serial session). Turn Tx stream debugging off before a
+> login, or change the codec password after troubleshooting. SSH control is not affected.
+
 ## Navigator
 
 Place your custom icon .png files in the /user/programX/navigatorIcons/ folder.

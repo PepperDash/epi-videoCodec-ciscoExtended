@@ -22,6 +22,13 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
         public CommunicationMonitorConfig CommunicationMonitorProperties { get; set; }
 
         /// <summary>
+        /// Gets or sets the credentials for the codec's RS-232 login, used only when the codec has
+        /// xConfiguration SerialPort LoginRequired: On and the codec is controlled over a COM port (#116).
+        /// </summary>
+        [JsonProperty("serialLogin", NullValueHandling = NullValueHandling.Ignore)]
+        public CiscoSerialLoginConfig SerialLogin { get; set; }
+
+        /// <summary>
         /// Gets or sets the list of favorite call destinations.
         /// </summary>
         [JsonProperty("favorites")]
@@ -221,5 +228,29 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 
         [JsonProperty("uiWebViewDisplay")]
         public WebViewDisplay UiWebViewDisplay { get; set; }
+    }
+
+    /// <summary>
+    /// Credentials for the codec's RS-232 login (xConfiguration SerialPort LoginRequired: On).
+    /// </summary>
+    public class CiscoSerialLoginConfig
+    {
+        /// <summary>
+        /// Gets or sets the codec user name sent at the login: prompt.
+        /// </summary>
+        [JsonProperty("username")]
+        public string Username { get; set; }
+
+        /// <summary>
+        /// Gets or sets the password sent at the Password: prompt. Never logged by the plugin.
+        /// </summary>
+        [JsonProperty("password")]
+        public string Password { get; set; }
+
+        /// <summary>
+        /// True when both a user name and a password are set.
+        /// </summary>
+        [JsonIgnore]
+        public bool IsComplete => !string.IsNullOrEmpty(Username) && !string.IsNullOrEmpty(Password);
     }
 }

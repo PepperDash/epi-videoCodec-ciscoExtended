@@ -746,6 +746,22 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 		private CTimer _loginMessageReceivedTimer;
 		private CTimer _retryConnectionTimer;
 
+		// RS-232 login (#115, #116). Null unless the codec is controlled over a COM port.
+		private SerialLoginDetector _serialLogin;
+		private CiscoSerialLoginConfig _serialLoginConfig;
+		private volatile bool _atSerialLoginPrompt;
+		private SerialLoginStep _serialLoginStep;
+		private bool _serialLoginFailed;
+		private bool _serialWakeProbeSent;
+		private CTimer _serialWakeProbeTimer;
+
+		private enum SerialLoginStep
+		{
+			None,
+			UsernameSent,
+			PasswordSent,
+		}
+
 		// **___________________________________________________________________**
 		//  Timers to be moved to the global system timer at a later point....
 		private CTimer BookingsRefreshTimer;
@@ -989,7 +1005,7 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 					monitorConfig.PollInterval,
 					monitorConfig.TimeToWarning,
 					monitorConfig.TimeToError,
-					() => SendTextWithoutQueue(pollString)
+					() => PollCodec(pollString)
 				);
 			}
 			else
@@ -1009,7 +1025,7 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 					30000,
 					120000,
 					300000,
-					() => SendTextWithoutQueue(pollString)
+					() => PollCodec(pollString)
 				);
 			}
 
@@ -1035,6 +1051,24 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 				IncludeDelimiter = true
 			};
 			PortGather.LineReceived += Port_LineReceived;
+
+			// The login prompts have no line ending, so they never reach the line gather (#115). The
+			// detector runs on the port's receive thread; only a signal goes on the receive queue,
+			// behind the lines already received.
+			if (Communication is ComPortController)
+			{
+				_serialLoginConfig = props.SerialLogin;
+				_serialLogin = new SerialLoginDetector();
+				_serialLogin.SignalReceived += signal =>
+					_receiveQueue.Enqueue(new ProcessStringMessage(signal.ToString(), _ => OnSerialLoginSignal(signal)));
+				Communication.TextReceived += (sender, args) => _serialLogin.Feed(args.Text);
+
+				if (_serialLoginConfig != null && _serialLoginConfig.IsComplete)
+					this.LogWarning(
+						"Serial login credentials are configured. While Tx stream debugging is on for this port, the password is shown in the log at each RS-232 login.");
+				else if (_serialLoginConfig != null)
+					this.LogError("serialLogin needs both a username and a password; the plugin won't log in over RS-232.");
+			}
 
 			CallHistory = new CodecCallHistory();
 
@@ -1185,6 +1219,9 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 				_retryConnectionTimer.Stop();
 				_retryConnectionTimer.Dispose();
 			}
+			ReplaceTimer(ref _serialLoginUsernameTimer, null);
+			_serialWakeProbeTimer?.Stop();
+			_serialWakeProbeTimer?.Dispose();
 			if (_scheduleCheckTimer != null)
 			{
 				_scheduleCheckTimer.Stop();
@@ -2267,12 +2304,16 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 					ResetJsonReceiveState("codec sent text-mode output");
 
 					_loginMessageReceivedTimer?.Stop();
+					LeaveSerialLoginPrompt("text-mode output received");
 					SyncState.TextOutputReceived();
 				}
-				else if (!SyncState.InitialSyncComplete
+				else if (_serialLogin == null
+					&& !SyncState.InitialSyncComplete
 					&& response.IndexOf("xstatus systemunit", StringComparison.OrdinalIgnoreCase) >= 0)
 				{
-					// The plugin's poll echoed back: a session with echo on exists.
+					// The plugin's poll echoed back: a session with echo on exists. Not over RS-232: at a
+					// serial login prompt the echo is the poll typed in as a username (#115). A serial
+					// session with echo on also answers the poll with text-mode output or JSON.
 					_loginMessageReceivedTimer?.Stop();
 					SyncState.LoginMessageReceived();
 				}
@@ -2301,6 +2342,7 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 						// confirms JSON mode, and it also covers a session that was already set up
 						// before a program restart, which sends no banner and no echo (#113).
 						_loginMessageReceivedTimer?.Stop();
+						LeaveSerialLoginPrompt("JSON received");
 						SyncState.JsonMessageReceived();
 					}
 
@@ -2401,6 +2443,13 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 			if (string.IsNullOrEmpty(command))
 				return;
 
+			// At a serial login prompt anything sent is taken as a username or password (#115).
+			if (_atSerialLoginPrompt)
+			{
+				this.LogVerbose("Not sent, the RS-232 session is at a login prompt: {command}", command);
+				return;
+			}
+
 			// Normalize mixed CR/LF command separators to the codec delimiter to avoid
 			// concatenating multiple commands into a single malformed expression.
 			var normalized = command
@@ -2426,6 +2475,152 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 		}
 
 		private readonly object _sendLock = new object();
+
+		// ---- RS-232 login (#115, #116) ------------------------------------------------------------
+		// With xConfiguration SerialPort LoginRequired: On the serial session drops to a login prompt,
+		// where anything sent is taken as a username or password and repeated failures lock the
+		// account. At a prompt the plugin stops sending and resets the sync. With serialLogin
+		// credentials it answers the prompts once; without them, or after one rejected attempt, it
+		// stays silent (the comm monitor then reports the codec offline) until the session is logged
+		// in again (the "*r Login successful" banner, any text-mode output or JSON) or the program
+		// restarts.
+
+		// Several "login:" prompts can arrive back to back (each empty line gets one). The username
+		// is sent once the prompts have stopped for this long, so a second copy isn't taken as the
+		// password.
+		private const int SerialLoginUsernameDelayMs = 500;
+		private CTimer _serialLoginUsernameTimer;
+
+		private void PollCodec(string pollString)
+		{
+			// The first poll over RS-232 could land on a login prompt left from before a program
+			// restart and be typed in as a username. An empty line only shows the prompt again, so
+			// send that first and poll a second later.
+			if (_serialLogin != null && !_serialWakeProbeSent)
+			{
+				_serialWakeProbeSent = true;
+				lock (_sendLock)
+				{
+					if (Communication.IsConnected)
+						Communication.SendText("\r");
+				}
+				_serialWakeProbeTimer = new CTimer(_ => SendTextWithoutQueue(pollString), 1000);
+				return;
+			}
+
+			SendTextWithoutQueue(pollString);
+		}
+
+		private bool HasSerialLoginCredentials => _serialLoginConfig != null && _serialLoginConfig.IsComplete;
+
+		// Runs on the receive queue.
+		private void OnSerialLoginSignal(SerialLoginSignal signal)
+		{
+			switch (signal)
+			{
+				case SerialLoginSignal.LoginPrompt:
+					EnterSerialLoginPrompt();
+					if (!HasSerialLoginCredentials || _serialLoginFailed)
+						return;
+					// A new "login:" means any username sent earlier was used up by an empty line.
+					_serialLoginStep = SerialLoginStep.None;
+					ReplaceTimer(ref _serialLoginUsernameTimer, new CTimer(
+						_ => _receiveQueue.Enqueue(new ProcessStringMessage("serial login username", __ => SendSerialLoginUsername())),
+						SerialLoginUsernameDelayMs));
+					return;
+
+				case SerialLoginSignal.PasswordPrompt:
+					EnterSerialLoginPrompt();
+					if (_serialLoginStep != SerialLoginStep.UsernameSent)
+						return; // not our login (e.g. left from before a restart): wait for a new prompt
+					_serialLoginStep = SerialLoginStep.PasswordSent;
+					SendSerialLoginText(_serialLoginConfig.Password);
+					this.LogDebug("Sent the RS-232 login password.");
+					return;
+
+				case SerialLoginSignal.LoginIncorrect:
+					if (_serialLoginStep == SerialLoginStep.PasswordSent)
+					{
+						_serialLoginFailed = true;
+						this.LogError(
+							"The codec rejected the RS-232 login for user {username}. Check serialLogin in the config. To avoid locking the account, the plugin won't try again until the program restarts.",
+							_serialLoginConfig.Username);
+					}
+					else
+					{
+						this.LogWarning("The codec rejected text sent to its RS-232 login prompt as a login (\"Login incorrect\").");
+					}
+					_serialLoginStep = SerialLoginStep.None;
+					EnterSerialLoginPrompt();
+					return;
+
+				case SerialLoginSignal.AccountLocked:
+					_serialLoginFailed = true;
+					_serialLoginStep = SerialLoginStep.None;
+					this.LogError(
+						"The codec has locked its RS-232 login after repeated failed logins. Unlock or reset the account on the codec (or set xConfiguration SerialPort LoginRequired: Off), then restart the program.");
+					EnterSerialLoginPrompt();
+					return;
+			}
+		}
+
+		// Runs on the receive queue.
+		private void SendSerialLoginUsername()
+		{
+			if (!_atSerialLoginPrompt || _serialLoginFailed || !HasSerialLoginCredentials
+				|| _serialLoginStep != SerialLoginStep.None)
+				return;
+
+			_serialLoginStep = SerialLoginStep.UsernameSent;
+			this.LogInformation("Logging in over RS-232 as {username}.", _serialLoginConfig.Username);
+			SendSerialLoginText(_serialLoginConfig.Username);
+		}
+
+		// Bypasses the prompt gate in SendTextWithoutQueue. The plugin never logs the text; Essentials'
+		// Tx stream debugging does (see the README).
+		private void SendSerialLoginText(string text)
+		{
+			lock (_sendLock)
+			{
+				if (Communication.IsConnected)
+					Communication.SendText(text + "\r");
+			}
+		}
+
+		private void EnterSerialLoginPrompt()
+		{
+			if (_atSerialLoginPrompt)
+				return;
+
+			_atSerialLoginPrompt = true;
+
+			if (HasSerialLoginCredentials && !_serialLoginFailed)
+				this.LogInformation("The RS-232 session is at a login prompt (xConfiguration SerialPort LoginRequired: On); logging in with the serialLogin credentials.");
+			else if (!_serialLoginFailed)
+				this.LogError(
+					"The RS-232 session is at a login prompt (xConfiguration SerialPort LoginRequired: On) and no serialLogin credentials are configured. The plugin has stopped sending to the codec rather than lock out its serial login. Add serialLogin to the config, or set SerialPort LoginRequired to Off on the codec; the plugin re-syncs when the session comes back.");
+
+			ResetJsonReceiveState("serial login prompt");
+			SyncState.CodecDisconnected();
+			PhonebookSyncState.CodecDisconnected();
+		}
+
+		// Runs on the receive queue, before the sync is told about the session.
+		private void LeaveSerialLoginPrompt(string reason)
+		{
+			if (!_atSerialLoginPrompt)
+				return;
+
+			_atSerialLoginPrompt = false;
+			_serialLoginUsernameTimer?.Stop();
+
+			if (_serialLoginStep == SerialLoginStep.PasswordSent)
+				this.LogInformation("Logged in over RS-232; re-syncing.");
+			else
+				this.LogInformation("The RS-232 session is logged in again ({reason}); re-syncing.", reason);
+
+			_serialLoginStep = SerialLoginStep.None;
+		}
 
 		// Over RS-232, RoomOS restarts the serial session when it receives a line longer than
 		// 2,048 bytes including the CR LF (#114). SSH accepts longer lines.
@@ -4614,6 +4809,13 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 					this.LogVerbose(e, "Exception");
 					throw;
 				}
+
+				if (_serialLogin != null
+					&& !HasSerialLoginCredentials
+					&& string.Equals((string)configurationToken.SelectToken("SerialPort.LoginRequired.Value"), "On", StringComparison.OrdinalIgnoreCase))
+					this.LogWarning(
+						"The codec has xConfiguration SerialPort LoginRequired: On and no serialLogin credentials are configured. The plugin can't log in over RS-232; add serialLogin to the config or set LoginRequired to Off.");
+
 				if (SyncState.InitialConfigurationMessageWasReceived)
 					return;
 				this.LogVerbose("InitialConfig Received");
