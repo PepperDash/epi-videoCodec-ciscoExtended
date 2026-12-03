@@ -333,10 +333,10 @@ spaces, so the password can't contain one).
 
 > **Known limitation: serial login password in stream debug output.** When credentials are configured for
 > RS-232 control and Tx stream debugging is on for the codec's COM port
-> (`setdevicestreamdebug <key>-com tx` or `both`), the password is written in plain text to the console and
-> the processor log at each login (program start, codec reboot, or when the codec restarts its serial
-> session). Turn Tx stream debugging off before a login, or change the codec password after
-> troubleshooting. SSH control is not affected.
+> (`setdevicestreamdebug <key>-com tx` or `both`), the password is printed in plain text on the processor
+> console at each login (program start, codec reboot, or when the codec restarts its serial session).
+> Essentials prints stream debug output to the console, not to its log files. Turn Tx stream debugging off
+> before a login, or change the codec password after troubleshooting. SSH control is not affected.
 
 ## Navigator
 
