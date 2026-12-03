@@ -308,10 +308,13 @@ with a codec user account:
 
 - The plugin answers the codec's `login:` and `Password:` prompts, then syncs as usual. It logs in again
   whenever the codec restarts its serial session (for example after a reboot or a configuration change).
-- If the codec rejects the credentials, the plugin stops after **one** attempt and logs an error, so it
-  never locks the account. Fix the credentials and restart the program to try again.
-- Without `serialLogin`, the plugin stops sending at the prompt and logs an error asking for credentials or
-  for `LoginRequired: Off`.
+- If the codec rejects the credentials, the plugin stops after **one** attempt, logs an error and reports
+  the device's communication status as an error straight away, so it never locks the account. Fix the
+  credentials and restart the program to try again.
+- Without `serialLogin`, the plugin stops sending at the prompt, logs an error asking for credentials or
+  for `LoginRequired: Off`, and reports a communication error straight away.
+- In either case the status clears and the plugin re-syncs as soon as the codec's session is logged in
+  again (for example after `LoginRequired` is set to `Off`).
 - `serialLogin` is ignored for SSH control, and has no effect when `LoginRequired` is `Off`.
 
 > **Known limitation: serial login password in stream debug output.** When `serialLogin` is configured and

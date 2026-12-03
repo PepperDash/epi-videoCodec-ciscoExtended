@@ -999,7 +999,7 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 				var monitorConfig = props.CommunicationMonitorProperties;
 				var pollString = monitorConfig.PollString;
 
-				CommunicationMonitor = new GenericCommunicationMonitor(
+				CommunicationMonitor = new CiscoCommunicationMonitor(
 					this,
 					Communication,
 					monitorConfig.PollInterval,
@@ -1019,7 +1019,7 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 					+ Delimiter
 					+ "xStatus Audio Volume";
 
-				CommunicationMonitor = new GenericCommunicationMonitor(
+				CommunicationMonitor = new CiscoCommunicationMonitor(
 					this,
 					Communication,
 					30000,
@@ -2552,6 +2552,7 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 					}
 					_serialLoginStep = SerialLoginStep.None;
 					EnterSerialLoginPrompt();
+					HoldMonitorIfLoginBlocked();
 					return;
 
 				case SerialLoginSignal.AccountLocked:
@@ -2560,8 +2561,26 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 					this.LogError(
 						"The codec has locked its RS-232 login after repeated failed logins. Unlock or reset the account on the codec (or set xConfiguration SerialPort LoginRequired: Off), then restart the program.");
 					EnterSerialLoginPrompt();
+					HoldMonitorIfLoginBlocked();
 					return;
 			}
+		}
+
+		// At a prompt the plugin can't get past (no credentials, a rejected login, a locked account)
+		// the device is reported InError at once instead of after the monitor's error time. While a
+		// login with credentials is under way (well under a second) the status is left alone, so a
+		// codec reboot or session restart doesn't raise a false alarm.
+		private void HoldMonitorIfLoginBlocked()
+		{
+			if (!_atSerialLoginPrompt || (HasSerialLoginCredentials && !_serialLoginFailed))
+				return;
+
+			var monitor = CommunicationMonitor as CiscoCommunicationMonitor;
+			if (monitor == null || monitor.IsHeld)
+				return;
+
+			monitor.HoldInError();
+			this.LogDebug("Communication monitor held in error until the RS-232 session is logged in.");
 		}
 
 		// Runs on the receive queue.
@@ -2603,6 +2622,7 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 			ResetJsonReceiveState("serial login prompt");
 			SyncState.CodecDisconnected();
 			PhonebookSyncState.CodecDisconnected();
+			HoldMonitorIfLoginBlocked();
 		}
 
 		// Runs on the receive queue, before the sync is told about the session.
@@ -2613,6 +2633,7 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 
 			_atSerialLoginPrompt = false;
 			_serialLoginUsernameTimer?.Stop();
+			(CommunicationMonitor as CiscoCommunicationMonitor)?.ReleaseHold();
 
 			if (_serialLoginStep == SerialLoginStep.PasswordSent)
 				this.LogInformation("Logged in over RS-232; re-syncing.");
