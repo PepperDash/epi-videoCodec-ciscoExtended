@@ -3003,7 +3003,9 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 				_serialWakeProbeSent = true;
 				lock (_sendLock)
 				{
-					if (Communication.IsConnected)
+					// Not at a prompt already seen: if a login started on its own, this CR could land
+					// after the username and be taken as an empty password.
+					if (Communication.IsConnected && !_serialTransmitBlocked && !_atSerialLoginPrompt)
 						Communication.SendText("\r");
 				}
 				_serialWakeProbeTimer = new CTimer(_ => SendTextWithoutQueue(pollString), 1000);
