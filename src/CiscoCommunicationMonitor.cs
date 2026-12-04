@@ -1,4 +1,5 @@
 using System;
+using Crestron.SimplSharp;
 using PepperDash.Core;
 using PepperDash.Essentials.Core;
 
@@ -68,22 +69,29 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 
         // Stop() unsubscribes the base receive handler, but can't cancel a receive event already in
         // flight. That handler (private in Essentials) sets IsOk, and with polling stopped nothing
-        // would ever set InError again. So while held, any other status is put back to InError at
-        // once. The handler resets the error timers after setting IsOk; if they fire later, their
-        // warning or error status comes through here too and ends as InError.
+        // would ever set InError again. So while held, any other status is put back to InError. The
+        // handler resets the error timers after setting IsOk; if they fire later, their warning or
+        // error status comes through here too and ends as InError.
+        // This handler is the first StatusChange subscriber. Setting Status inside it would raise
+        // InError to the other subscribers before they see the outer IsOk, and subscribers that read
+        // the event argument (Fusion) would end on IsOk. So the re-assert runs after the event has
+        // finished, and every subscriber sees IsOk then InError.
         private void KeepErrorWhileHeld(object sender, MonitorStatusChangeEventArgs e)
         {
-            if (e.Status == MonitorStatus.InError)
+            if (e.Status == MonitorStatus.InError || !IsHeld)
                 return;
 
-            lock (_holdLock)
+            CrestronInvoke.BeginInvoke(_ =>
             {
-                if (!IsHeld)
-                    return;
+                lock (_holdLock)
+                {
+                    if (!IsHeld)
+                        return;
 
-                StopErrorTimers();
-                Status = MonitorStatus.InError;
-            }
+                    StopErrorTimers();
+                    Status = MonitorStatus.InError;
+                }
+            });
         }
     }
 }

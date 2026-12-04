@@ -330,6 +330,11 @@ spaces, so the password can't contain one).
 - In either case the status clears and the plugin re-syncs as soon as the codec's session is logged in
   again (for example after `LoginRequired` is set to `Off`).
 - With `LoginRequired: Off` the credentials are never sent.
+- Rarely, a `login:` prompt printed straight after a long unfinished line (more than 64 characters with
+  no line ending) isn't recognised, and the plugin's next poll is taken as the username. The plugin
+  catches the codec's `Password:` prompt that follows and answers it with an empty line, so this costs
+  one or two failed logins on the codec. If it happens twice before a successful login, the plugin stops
+  and reports a communication error.
 
 > **Known limitation: serial login password in stream debug output.** When credentials are configured for
 > RS-232 control and Tx stream debugging is on for the codec's COM port
