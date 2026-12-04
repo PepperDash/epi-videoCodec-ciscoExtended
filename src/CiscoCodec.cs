@@ -1100,7 +1100,7 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 
 				if (HasSerialLoginCredentials)
 					this.LogWarning(
-						"Serial login credentials are configured (control.tcpSshProperties). While Tx stream debugging is on for this port, the password is shown in the log at each RS-232 login.");
+						"Serial login credentials are configured (control.tcpSshProperties). While Tx stream debugging is on for this port, the password is printed on the processor console at each RS-232 login.");
 				else if (!string.IsNullOrEmpty(_serialLoginUsername) || !string.IsNullOrEmpty(_serialLoginPassword))
 					this.LogError("control.tcpSshProperties needs both a username and a password for the RS-232 login; the plugin won't log in over RS-232.");
 			}
