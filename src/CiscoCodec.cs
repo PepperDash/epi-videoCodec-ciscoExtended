@@ -759,9 +759,9 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 		// inside _sendLock right before each write; cleared when the session is logged in again.
 		private volatile bool _serialTransmitBlocked;
 
-		// Only changed under _sendLock. The port thread adds one for each login: prompt it sees (and a
-		// return to the logged-in session adds one), so a username or password is written only if no
-		// newer prompt has been seen since the one it answers.
+		// Only changed under _sendLock. The port thread adds one for each login signal it sees (login:,
+		// Password:, a rejection or a lockout), and a return to the logged-in session adds one, so a
+		// username or password is written only if nothing newer has been seen since the prompt it answers.
 		private int _serialLoginPromptSeq;
 
 		// Login signals seen on the port thread and not yet handled on the receive queue (under
@@ -1091,9 +1091,8 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 					{
 						_serialTransmitBlocked = true;
 						_serialLoginSignalsPending++;
-						if (signal == SerialLoginSignal.LoginPrompt)
-							_serialLoginPromptSeq++;
-						promptSeq = _serialLoginPromptSeq;
+						// Any prompt or result makes a credential write queued for an earlier prompt stale.
+						promptSeq = ++_serialLoginPromptSeq;
 					}
 					_receiveQueue.Enqueue(new ProcessStringMessage(signal.ToString(), _ => OnSerialLoginSignal(signal, promptSeq)));
 				};
@@ -2340,8 +2339,9 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 					ResetJsonReceiveState("codec sent text-mode output");
 
 					_loginMessageReceivedTimer?.Stop();
-					LeaveSerialLoginPrompt("text-mode output received");
-					SyncState.TextOutputReceived();
+					// Not when older than a login prompt still queued: that prompt's handler deals with the sync.
+					if (LeaveSerialLoginPrompt("text-mode output received"))
+						SyncState.TextOutputReceived();
 				}
 				else if (_serialLogin == null
 					&& !SyncState.InitialSyncComplete
@@ -2378,8 +2378,9 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 						// confirms JSON mode, and it also covers a session that was already set up
 						// before a program restart, which sends no banner and no echo (#113).
 						_loginMessageReceivedTimer?.Stop();
-						LeaveSerialLoginPrompt("JSON received");
-						SyncState.JsonMessageReceived();
+						// Not when older than a login prompt still queued: that prompt's handler deals with the sync.
+						if (LeaveSerialLoginPrompt("JSON received"))
+							SyncState.JsonMessageReceived();
 					}
 
 					return;
@@ -2588,7 +2589,7 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 						AbandonUnexpectedPasswordPrompt(promptSeq);
 						return;
 					}
-					// Not written if a newer login: has been seen; its handler starts the login again.
+					// Not written if a newer prompt or result has been seen; its handler decides.
 					if (SendSerialLoginText(_serialLoginPassword, promptSeq))
 					{
 						_serialLoginStep = SerialLoginStep.PasswordSent;
@@ -2652,7 +2653,7 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 				|| _serialLoginStep != SerialLoginStep.None)
 				return;
 
-			// Not written if a newer login: prompt has been seen; its own quiet period decides.
+			// Not written if a newer prompt or result has been seen since this login:.
 			if (!SendSerialLoginText(_serialLoginUsername, promptSeq))
 				return;
 
@@ -2670,7 +2671,7 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 			_serialLoginUsernameTimer?.Stop();
 			lock (_sendLock)
 			{
-				// A newer login: is already on its way, and its handler starts the login again.
+				// A newer prompt or result is already on its way; its handler decides.
 				if (promptSeq != _serialLoginPromptSeq)
 					return;
 				promptSeq = ++_serialLoginPromptSeq; // drops a username send already queued
@@ -2696,7 +2697,7 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 
 		// Bypasses the prompt gate in SendTextWithoutQueue. The plugin never logs the text; Essentials'
 		// Tx stream debugging does (see the README).
-		// promptSeq is the prompt number the text answers; nothing is written if a newer login: prompt
+		// promptSeq is the prompt number the text answers; nothing is written if a newer login signal
 		// has been seen on the port thread since. Returns true when the text was written.
 		private bool SendSerialLoginText(string text, int promptSeq)
 		{
@@ -2729,18 +2730,19 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 			HoldMonitorIfLoginBlocked();
 		}
 
-		// Runs on the receive queue, before the sync is told about the session.
-		private void LeaveSerialLoginPrompt(string reason)
+		// Runs on the receive queue, before the sync is told about the session. Returns false when the
+		// response is older than a login prompt still queued: the caller must not tell the sync about it.
+		private bool LeaveSerialLoginPrompt(string reason)
 		{
 			if (!_atSerialLoginPrompt)
-				return;
+				return true;
 
 			lock (_sendLock)
 			{
 				// A prompt the port thread has seen but the queue hasn't handled yet came after this
 				// response: keep the gate closed and let its handler run.
 				if (_serialLoginSignalsPending > 0)
-					return;
+					return false;
 
 				_serialTransmitBlocked = false;
 				_serialLoginPromptSeq++; // drops a username send already queued
@@ -2757,6 +2759,8 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 				this.LogInformation("The RS-232 session is logged in again ({reason}); re-syncing.", reason);
 
 			_serialLoginStep = SerialLoginStep.None;
+
+			return true;
 		}
 
 		// Over RS-232, RoomOS restarts the serial session when it receives a line longer than
