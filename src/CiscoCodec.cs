@@ -2368,6 +2368,15 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 
 					// Enqueue the complete message to be deserialized
 
+					// From a session that has already ended (a newer login prompt is queued): dropped
+					// before its parsers can queue sync updates.
+					if (IsStaleSerialSessionResponse())
+					{
+						_jsonMessage = null;
+						this.LogVerbose("Dropped JSON from an RS-232 session older than a queued login prompt.");
+						return;
+					}
+
 					var success = DeserializeResponse(_jsonMessage.ToString());
 
 					if (success)
@@ -2689,10 +2698,14 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 				return;
 			}
 
+			// Recorded only once the empty line has gone out: if a newer prompt arrived first, its handler
+			// decides, and this one doesn't count towards stopping the login.
+			if (!SendSerialLoginText(string.Empty, promptSeq))
+				return;
+
 			_serialLoginAbandoned = true;
-			if (SendSerialLoginText(string.Empty, promptSeq))
-				this.LogWarning(
-					"The RS-232 session is at a Password: prompt the plugin didn't start (left from before a program restart, or another login). Sent an empty line to get back to login:; the codec counts it as one failed login.");
+			this.LogWarning(
+				"The RS-232 session is at a Password: prompt the plugin didn't start (left from before a program restart, or another login). Sent an empty line to get back to login:; the codec counts it as one failed login.");
 		}
 
 		// Bypasses the prompt gate in SendTextWithoutQueue. The plugin never logs the text; Essentials'
@@ -2730,6 +2743,25 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 			HoldMonitorIfLoginBlocked();
 		}
 
+		// True while at a login prompt with a newer login signal seen on the port thread but not yet
+		// handled: a response from the codec now is from a session that has already ended.
+		private bool IsStaleSerialSessionResponse()
+		{
+			if (_serialLogin == null || !_atSerialLoginPrompt)
+				return false;
+
+			lock (_sendLock)
+				return _serialLoginSignalsPending > 0;
+		}
+
+		// The sync queue runs in order, so this reset follows any update an old session's response
+		// already queued, and none of it carries over into the next session.
+		private void ResetSyncAfterStaleSerialResponse()
+		{
+			SyncState.CodecDisconnected();
+			PhonebookSyncState.CodecDisconnected();
+		}
+
 		// Runs on the receive queue, before the sync is told about the session. Returns false when the
 		// response is older than a login prompt still queued: the caller must not tell the sync about it.
 		private bool LeaveSerialLoginPrompt(string reason)
@@ -2737,15 +2769,23 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 			if (!_atSerialLoginPrompt)
 				return true;
 
+			bool newerPromptQueued;
 			lock (_sendLock)
 			{
 				// A prompt the port thread has seen but the queue hasn't handled yet came after this
 				// response: keep the gate closed and let its handler run.
-				if (_serialLoginSignalsPending > 0)
-					return false;
+				newerPromptQueued = _serialLoginSignalsPending > 0;
+				if (!newerPromptQueued)
+				{
+					_serialTransmitBlocked = false;
+					_serialLoginPromptSeq++; // drops a username send already queued
+				}
+			}
 
-				_serialTransmitBlocked = false;
-				_serialLoginPromptSeq++; // drops a username send already queued
+			if (newerPromptQueued)
+			{
+				ResetSyncAfterStaleSerialResponse();
+				return false;
 			}
 
 			_atSerialLoginPrompt = false;
