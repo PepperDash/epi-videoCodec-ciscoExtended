@@ -1,5 +1,4 @@
 using System;
-using Crestron.SimplSharp;
 using PepperDash.Core;
 using PepperDash.Essentials.Core;
 
@@ -23,6 +22,13 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
             StatusChange += KeepErrorWhileHeld;
         }
 
+        // Moves KeepErrorWhileHeld to the end of the StatusChange subscribers (see the handler).
+        private void SubscribeLast()
+        {
+            StatusChange -= KeepErrorWhileHeld;
+            StatusChange += KeepErrorWhileHeld;
+        }
+
         /// <summary>True while <see cref="HoldInError"/> is in effect.</summary>
         public bool IsHeld { get; private set; }
 
@@ -34,6 +40,10 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
                 if (IsHeld)
                     return;
 
+                // Fusion and the room subscribe after this monitor is built, so move the re-assert
+                // behind them before the hold starts. Nothing is held yet, so the brief unsubscribe
+                // can't miss a correction.
+                SubscribeLast();
                 IsHeld = true;
                 Stop();
                 Status = MonitorStatus.InError;
@@ -72,26 +82,26 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
         // would ever set InError again. So while held, any other status is put back to InError. The
         // handler resets the error timers after setting IsOk; if they fire later, their warning or
         // error status comes through here too and ends as InError.
-        // This handler is the first StatusChange subscriber. Setting Status inside it would raise
-        // InError to the other subscribers before they see the outer IsOk, and subscribers that read
-        // the event argument (Fusion) would end on IsOk. So the re-assert runs after the event has
-        // finished, and every subscriber sees IsOk then InError.
+        // Essentials raises StatusChange synchronously, one subscriber after another, and the plugin
+        // can't stop a status from being published. Subscribers that read the event argument (Fusion)
+        // keep the last status they were given, so the re-assert must reach them after the IsOk.
+        // While held this handler is the last subscriber (HoldInError moves it there), so by the time
+        // it runs every other subscriber has had the IsOk; it then sets InError on the same thread,
+        // and every subscriber ends on InError. Not deferred to another thread, so it can't overtake
+        // the IsOk still being delivered.
         private void KeepErrorWhileHeld(object sender, MonitorStatusChangeEventArgs e)
         {
-            if (e.Status == MonitorStatus.InError || !IsHeld)
+            if (e.Status == MonitorStatus.InError)
                 return;
 
-            CrestronInvoke.BeginInvoke(_ =>
+            lock (_holdLock)
             {
-                lock (_holdLock)
-                {
-                    if (!IsHeld)
-                        return;
+                if (!IsHeld)
+                    return;
 
-                    StopErrorTimers();
-                    Status = MonitorStatus.InError;
-                }
-            });
+                StopErrorTimers();
+                Status = MonitorStatus.InError;
+            }
         }
     }
 }
