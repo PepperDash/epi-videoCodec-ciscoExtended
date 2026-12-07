@@ -52,8 +52,7 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
             _errorTime = errorTime;
             _pollAction = pollAction;
 
-            _client.TextReceived += (s, e) => OnTextReceived();
-
+            // Received text is subscribed in Start, not here (see StartMonitoring).
             var socket = client as ISocketStatus;
             if (socket != null)
                 socket.ConnectionChange += (s, e) => OnConnectionChange(e.Client.IsConnected);
@@ -120,6 +119,14 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
         {
             _running = true;
 
+            // As in Essentials, the receive handler is added at Start, so it follows the codec's own
+            // handlers, which are wired in its constructor. The serial-login detector must see a
+            // login prompt and close the transmit gate before this handler can publish IsOk, whose
+            // subscribers may queue a command that the codec would take as a username. Removing it
+            // first keeps one subscription across restarts.
+            _client.TextReceived -= OnTextReceived;
+            _client.TextReceived += OnTextReceived;
+
             if (_pollTimer != null)
                 return;
 
@@ -132,6 +139,7 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
         private void StopMonitoring()
         {
             _running = false;
+            _client.TextReceived -= OnTextReceived;
             StopWarningAndErrorTimers();
 
             _pollToken = null;
@@ -165,7 +173,7 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
             }
         }
 
-        private void OnTextReceived()
+        private void OnTextReceived(object sender, GenericCommMethodReceiveTextArgs e)
         {
             lock (_lock)
             {
