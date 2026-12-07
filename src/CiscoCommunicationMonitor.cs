@@ -234,6 +234,12 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
                 if (token != _errorTimersToken || IsHeld)
                     return;
 
+                // Once the error timer has fired, a warning callback that runs late must not
+                // replace InError. The timers stay in place, so polls don't restart them; the next
+                // received text starts them again with a new token.
+                if (status == MonitorStatus.InError)
+                    _errorTimersToken = null;
+
                 Status = status;
             }
         }
