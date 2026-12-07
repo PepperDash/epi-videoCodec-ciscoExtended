@@ -1,6 +1,7 @@
 using System;
-using Crestron.SimplSharp.CrestronSockets;
+using System.Threading;
 using PepperDash.Core;
+using PepperDash.Core.Logging;
 using PepperDash.Essentials.Core;
 
 namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
@@ -11,25 +12,55 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
     /// whatever is typed, so the device stayed IsOk with no session. While held, the monitor sends no
     /// polls, ignores received text and stays InError.
     /// </summary>
-    public class CiscoCommunicationMonitor : GenericCommunicationMonitor
+    /// <remarks>
+    /// Polls, received text, socket changes and the warning and error timers work as in Essentials'
+    /// GenericCommunicationMonitor, but the monitor runs them itself: that class sets its status from
+    /// private handlers and timers, so a hold couldn't stop a status that was already being delivered.
+    /// Here every status is set and delivered under one lock, after checking the hold, so once
+    /// <see cref="HoldInError"/> has run no subscriber can receive anything but InError until
+    /// <see cref="ReleaseHold"/>.
+    /// </remarks>
+    public class CiscoCommunicationMonitor : StatusMonitorBase
     {
-        // Hold, release, the gated input below and the re-assert all take this lock.
-        private readonly object _holdLock = new object();
+        private readonly object _lock = new object();
+        private readonly IBasicCommunication _client;
+        private readonly Action _pollAction;
+        private readonly long _pollTime;
+        private readonly long _warningTime;
+        private readonly long _errorTime;
+
+        private bool _running;
+        private Timer _pollTimer;
+        private Timer _warningTimer;
+        private Timer _errorTimer;
+
+        // A timer callback acts only if its token is still current: stopping or resetting a timer
+        // replaces the token, so a callback already on its way when that happened does nothing.
+        private object _pollToken;
+        private object _errorTimersToken;
 
         public CiscoCommunicationMonitor(IKeyed parent, IBasicCommunication client, long pollTime,
             long warningTime, long errorTime, Action pollAction)
-            : base(parent, GatedInput.For(client), pollTime, warningTime, errorTime, pollAction)
+            : base(parent, warningTime, errorTime)
         {
-            ((GatedInput)Client).Owner = this;
-            StatusChange += KeepErrorWhileHeld;
+            if (pollTime > warningTime || pollTime > errorTime)
+                throw new ArgumentException("pollTime must be less than warning or errorTime");
+
+            _client = client;
+            _pollTime = pollTime;
+            _warningTime = warningTime;
+            _errorTime = errorTime;
+            _pollAction = pollAction;
+
+            _client.TextReceived += (s, e) => OnTextReceived();
+
+            var socket = client as ISocketStatus;
+            if (socket != null)
+                socket.ConnectionChange += (s, e) => OnConnectionChange(e.Client.IsConnected);
         }
 
-        // Moves KeepErrorWhileHeld to the end of the StatusChange subscribers (see the handler).
-        private void SubscribeLast()
-        {
-            StatusChange -= KeepErrorWhileHeld;
-            StatusChange += KeepErrorWhileHeld;
-        }
+        /// <summary>The connection being monitored.</summary>
+        public IBasicCommunication Client { get { return _client; } }
 
         /// <summary>True while <see cref="HoldInError"/> is in effect.</summary>
         public bool IsHeld { get; private set; }
@@ -37,17 +68,15 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
         /// <summary>Stops polling and reports InError until <see cref="ReleaseHold"/>.</summary>
         public void HoldInError()
         {
-            lock (_holdLock)
+            lock (_lock)
             {
                 if (IsHeld)
                     return;
 
-                // Taking the lock waits for any receive the gate is delivering, including the IsOk
-                // it publishes to every StatusChange subscriber. After this point the gate drops
-                // input, so no IsOk can follow the InError below.
-                SubscribeLast();
+                // Any status being delivered holds this lock until every subscriber has it, so the
+                // InError below is the last status anyone sees.
                 IsHeld = true;
-                Stop();
+                StopMonitoring();
                 Status = MonitorStatus.InError;
             }
         }
@@ -55,125 +84,158 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
         /// <summary>Resumes polling; the next reply sets the status again.</summary>
         public void ReleaseHold()
         {
-            lock (_holdLock)
+            lock (_lock)
             {
                 if (!IsHeld)
                     return;
 
                 IsHeld = false;
                 Status = MonitorStatus.StatusUnknown;
-                Start();
+                StartMonitoring();
             }
         }
 
         /// <inheritdoc />
         public override void Start()
         {
-            lock (_holdLock)
+            lock (_lock)
             {
                 // Activation or a reconnect must not restart polling into a login prompt.
                 if (IsHeld)
                     return;
 
-                base.Start();
+                StartMonitoring();
             }
         }
 
-        // Received text and socket changes reach the base monitor (whose handlers are private in
-        // Essentials and set IsOk / StatusUnknown) only through GatedInput, under the hold lock, so
-        // they can't publish a status after a hold has started. The only other source of a status
-        // during a hold is an error timer or poll already running when Stop() was called; their
-        // warning or error status comes through here and ends as InError. While held this handler is
-        // the last subscriber (HoldInError moves it there), so every other subscriber sees that status
-        // first and then InError, set synchronously on the same thread.
-        private void KeepErrorWhileHeld(object sender, MonitorStatusChangeEventArgs e)
+        /// <inheritdoc />
+        public override void Stop()
         {
-            if (e.Status == MonitorStatus.InError)
+            lock (_lock)
+                StopMonitoring();
+        }
+
+        // Callers hold _lock.
+        private void StartMonitoring()
+        {
+            _running = true;
+
+            if (_pollTimer != null)
                 return;
 
-            lock (_holdLock)
-            {
-                if (!IsHeld)
-                    return;
+            var token = new object();
+            _pollToken = token;
+            _pollTimer = new Timer(_ => Poll(token), null, 0, _pollTime);
+        }
 
-                StopErrorTimers();
-                Status = MonitorStatus.InError;
+        // Callers hold _lock.
+        private void StopMonitoring()
+        {
+            _running = false;
+            StopWarningAndErrorTimers();
+
+            _pollToken = null;
+            if (_pollTimer != null)
+            {
+                _pollTimer.Dispose();
+                _pollTimer = null;
             }
         }
 
-        // Forwards the connection's input to the base monitor while no hold is in effect. Each event
-        // is raised under the hold lock, after checking the hold, so a hold either waits for the
-        // event (and the status it publishes) to finish or makes the gate drop it. Everything else
-        // passes straight through to the real connection.
-        private class GatedInput : IBasicCommunication
+        private void Poll(object token)
         {
-            protected readonly IBasicCommunication Inner;
-            internal CiscoCommunicationMonitor Owner;
-
-            public static GatedInput For(IBasicCommunication client)
+            lock (_lock)
             {
-                var socket = client as ISocketStatus;
-                return socket != null ? new GatedSocketInput(socket) : new GatedInput(client);
-            }
-
-            protected GatedInput(IBasicCommunication inner)
-            {
-                Inner = inner;
-                inner.TextReceived += (s, e) => Forward(() =>
-                {
-                    var handler = TextReceived;
-                    if (handler != null) handler(this, e);
-                });
-                inner.BytesReceived += (s, e) => Forward(() =>
-                {
-                    var handler = BytesReceived;
-                    if (handler != null) handler(this, e);
-                });
-            }
-
-            protected void Forward(Action raise)
-            {
-                var owner = Owner;
-                if (owner == null)
-                {
-                    raise();
+                if (token != _pollToken || IsHeld)
                     return;
-                }
 
-                lock (owner._holdLock)
-                {
-                    if (owner.IsHeld)
-                        return;
-
-                    raise();
-                }
+                if (_warningTimer == null)
+                    StartWarningAndErrorTimers();
             }
 
-            public event EventHandler<GenericCommMethodReceiveTextArgs> TextReceived;
-            public event EventHandler<GenericCommMethodReceiveBytesArgs> BytesReceived;
-
-            public string Key { get { return Inner.Key; } }
-            public bool IsConnected { get { return Inner.IsConnected; } }
-            public void Connect() { Inner.Connect(); }
-            public void Disconnect() { Inner.Disconnect(); }
-            public void SendText(string text) { Inner.SendText(text); }
-            public void SendBytes(byte[] bytes) { Inner.SendBytes(bytes); }
+            // Outside the lock: the poll action takes the codec's send lock.
+            if (_client.IsConnected)
+            {
+                if (_pollAction != null)
+                    _pollAction();
+            }
+            else
+            {
+                this.LogVerbose("Comm not connected");
+            }
         }
 
-        private sealed class GatedSocketInput : GatedInput, ISocketStatus
+        private void OnTextReceived()
         {
-            public GatedSocketInput(ISocketStatus inner) : base(inner)
+            lock (_lock)
             {
-                inner.ConnectionChange += (s, e) => Forward(() =>
-                {
-                    var handler = ConnectionChange;
-                    if (handler != null) handler(this, e);
-                });
+                if (!_running || IsHeld)
+                    return;
+
+                Status = MonitorStatus.IsOk;
+                if (_warningTimer != null)
+                    StartWarningAndErrorTimers();
             }
+        }
 
-            public event EventHandler<GenericSocketStatusChageEventArgs> ConnectionChange;
+        private void OnConnectionChange(bool connected)
+        {
+            lock (_lock)
+            {
+                if (IsHeld)
+                    return;
 
-            public SocketStatus ClientStatus { get { return ((ISocketStatus)Inner).ClientStatus; } }
+                if (!connected)
+                {
+                    // Stop polling and report the device offline at once.
+                    StopMonitoring();
+                    Status = MonitorStatus.InError;
+                }
+                else
+                {
+                    // Polling sets IsOk again when the device replies.
+                    Status = MonitorStatus.StatusUnknown;
+                    StartMonitoring();
+                }
+            }
+        }
+
+        // Callers hold _lock. Starts the timers, or starts them again from now if they are running.
+        private void StartWarningAndErrorTimers()
+        {
+            StopWarningAndErrorTimers();
+
+            var token = new object();
+            _errorTimersToken = token;
+            _warningTimer = new Timer(_ => OnTimer(token, MonitorStatus.InWarning), null, _warningTime, Timeout.Infinite);
+            _errorTimer = new Timer(_ => OnTimer(token, MonitorStatus.InError), null, _errorTime, Timeout.Infinite);
+        }
+
+        // Callers hold _lock.
+        private void StopWarningAndErrorTimers()
+        {
+            _errorTimersToken = null;
+            if (_warningTimer != null)
+            {
+                _warningTimer.Dispose();
+                _warningTimer = null;
+            }
+            if (_errorTimer != null)
+            {
+                _errorTimer.Dispose();
+                _errorTimer = null;
+            }
+        }
+
+        private void OnTimer(object token, MonitorStatus status)
+        {
+            lock (_lock)
+            {
+                if (token != _errorTimersToken || IsHeld)
+                    return;
+
+                Status = status;
+            }
         }
     }
 }
