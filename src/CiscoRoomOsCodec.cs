@@ -3312,7 +3312,9 @@ ConnectorID: {2}"
                         || currentStandbyStatusToken.Equals("on", StringComparison.OrdinalIgnoreCase);
 
                     StandbyIsOnFeedback.FireUpdate();
-                    return;
+                    // Don't return here: the full xStatus response at connect always contains
+                    // Standby, and the rest of it (Conference DoNotDisturb, Video Selfview, calls,
+                    // SIP, etc.) still needs to be parsed. Matches v2.
                 }
             }
             if (legacyLayoutsToken != null && !EnhancedLayouts)
