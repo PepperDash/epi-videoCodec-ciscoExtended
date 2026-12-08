@@ -8,6 +8,7 @@ on:
 permissions:
   contents: write
   packages: write
+  id-token: write  # the 4-series template's release-metadata job needs it, or the run fails to start
 
 jobs:
   getVersion:
