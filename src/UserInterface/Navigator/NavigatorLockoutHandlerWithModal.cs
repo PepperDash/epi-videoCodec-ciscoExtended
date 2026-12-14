@@ -129,6 +129,24 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec.UserInterface.Navigator
             };
         }
 
+        // Raised by the codec's EndGracefully (program stopping or reboot), before its queue is disposed.
+        private void StopTimersForShutdown(object sender, EventArgs e)
+        {
+            this.LogVerbose("Program stopping; stopping lockout timers");
+
+            lockoutPollTimer.Stop();
+            lockoutPollTimer.Dispose();
+
+            CancelInProgressFailureCloseTimer();
+
+            if (inProgressPollTimer != null)
+            {
+                inProgressPollTimer.Stop();
+                inProgressPollTimer.Dispose();
+                inProgressPollTimer = null;
+            }
+        }
+
         public void Activate(NavigatorController parent)
         {
             //set private props after activation so everything is instantiated
@@ -140,7 +158,13 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec.UserInterface.Navigator
 
             mcTpController = parent;
 
-            extensionsHandler = parent.Parent?.UiExtensionsHandler ?? parent.UiExtensionsHandler;
+            if (parent.Parent != null)
+            {
+                parent.Parent.ShuttingDown -= StopTimersForShutdown;
+                parent.Parent.ShuttingDown += StopTimersForShutdown;
+            }
+
+            extensionsHandler =parent.Parent?.UiExtensionsHandler ?? parent.UiExtensionsHandler;
 
             combinerHandler = parent.RoomCombinerHandler;
 

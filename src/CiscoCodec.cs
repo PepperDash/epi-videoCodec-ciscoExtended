@@ -1379,8 +1379,23 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 			_brandingUrl = props.UiBranding.BrandingUrl;
 		}
 
+		/// <summary>
+		/// Raised once when the program is stopping or the processor is rebooting, so owned helpers
+		/// (e.g. the navigator lockout poll) can stop their timers before the queue is disposed.
+		/// </summary>
+		internal event EventHandler ShuttingDown;
+
 		private void EndGracefully()
 		{
+			try
+			{
+				ShuttingDown?.Invoke(this, EventArgs.Empty);
+			}
+			catch (Exception ex)
+			{
+				this.LogError(ex, "Error notifying ShuttingDown subscribers");
+			}
+
 			// Block any timer a concurrent sync or bookings response would create from here on,
 			// then stop the existing ones.
 			lock (_refreshTimerLock)
