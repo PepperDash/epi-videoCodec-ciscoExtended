@@ -2618,6 +2618,8 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 			OnCommandResult("PhonebookSearchResult", (response, message) => ParsePhonebookSearchResultResponse(response, message.ResultId));
 			OnCommandResult("PresentationStopResult", (response, _) => OnPresentationStopResult(response));
 			OnCommandResult("ExtensionsSetResult", (response, _) => OnExtensionsSetResult(response));
+			OnCommandResult("ExtensionsPanelSaveResult", (response, _) => OnExtensionsPanelSaveResult(response));
+			OnCommandResult("ExtensionsPanelRemoveResult", (response, _) => OnExtensionsPanelRemoveResult(response));
 			_dispatcher.HandlerFailed += (path, ex) =>
 			{
 				this.LogError("Error handling {path} from codec: {error}", path, ex.Message);
@@ -7478,15 +7480,38 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 		{
 			// The codec reports a rejected panel set inside the result and saves none of the panels,
 			// so the Navigator shows no custom controls (#177).
-			var result = response.SelectToken("ExtensionsSetResult");
-			var status = (string)result?.SelectToken("status");
-			if (string.Equals(status, "OK", StringComparison.OrdinalIgnoreCase))
+			if (ExtensionsResultIsOk(response, "ExtensionsSetResult", out var status, out var reason))
 				return;
 
-			var reason = result?.SelectToken("Reason.Value")?.ToString()
+			this.LogError("The codec rejected the UI Extensions panels: {status}. Reason: {reason}", status, reason);
+		}
+
+		// Panel Save and Panel Remove are used when the extensions' updateMode is "save" (#223).
+		private void OnExtensionsPanelSaveResult(JToken response)
+		{
+			if (ExtensionsResultIsOk(response, "ExtensionsPanelSaveResult", out var status, out var reason))
+				return;
+
+			this.LogError("The codec rejected a UI Extensions panel: {status}. Reason: {reason}", status, reason);
+		}
+
+		private void OnExtensionsPanelRemoveResult(JToken response)
+		{
+			if (ExtensionsResultIsOk(response, "ExtensionsPanelRemoveResult", out var status, out var reason))
+				return;
+
+			// Not an error: the Classroom panel is removed without knowing whether the codec has it.
+			this.LogInformation("The codec did not remove the Classroom panel (it may not have been there): {status}. Reason: {reason}", status, reason);
+		}
+
+		private static bool ExtensionsResultIsOk(JToken response, string resultName, out string status, out string reason)
+		{
+			var result = response.SelectToken(resultName);
+			status = (string)result?.SelectToken("status") ?? "no status";
+			reason = result?.SelectToken("Reason.Value")?.ToString()
 				?? result?.SelectToken("Reason")?.ToString()
 				?? "Unknown";
-			this.LogError("The codec rejected the UI Extensions panels: {status}. Reason: {reason}", status ?? "no status", reason);
+			return string.Equals(status, "OK", StringComparison.OrdinalIgnoreCase);
 		}
 
 		#region IHasCameraSpeakerTrack

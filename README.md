@@ -301,6 +301,30 @@ Over SSH, the plugin sends `customIconContent` to the codec on one line. Over RS
 
 RoomOS 26.7 rejects the whole UI Extensions set with "Failed to decode data" when the icon content contains line breaks, so on RS-232 a custom icon can stop all panels from loading. The plugin logs this rejection as an error. If you see it, use a built-in icon instead.
 
+### Keeping panels added by others (`updateMode`)
+
+By default the plugin sends all its panels in one `xCommand UserInterface Extensions Set`, which may overwrite custom panels that someone else added to the codec. To add or update only the plugin's own panels, set `updateMode` to `save` in the `extensions` config:
+
+```json
+"extensions": {
+  "configId": 1,
+  "updateMode": "save",
+  "panels": []
+}
+```
+
+| `updateMode` | Behavior |
+|---|---|
+| `set` (default) | Sends all panels in one `Extensions Set` |
+| `save` | Sends one `Extensions Panel Save` per panel. `configId` is not used |
+
+With `save`:
+
+- Panels you delete from the config, or whose `panelId` you change, stay on the codec until you remove them by hand. The exception is the `Classroom` panel, which the plugin adds in Classroom mode and removes in other modes.
+- A panel on the codec with the same `panelId` as one in the config is replaced. Use distinctive IDs, for example with a `pd_` prefix. The ID `Classroom` is reserved for the plugin.
+
+`doNotSendXml: true` stops the plugin from sending or removing panels in either mode.
+
 ### Navigator Lockout Functionality **NEW**
 
 There are two different methods supported to show a lockout screen on a Navigator panel for use in combined room systems where there is a desire to lockout navigator panels that are attached to a codec not being used as the primary codec in a room combination scenario.

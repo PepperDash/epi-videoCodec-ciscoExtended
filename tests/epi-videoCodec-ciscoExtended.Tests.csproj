@@ -48,6 +48,7 @@
     <Compile Include="..\src\Cameras\CameraBinding.cs" Link="Linked\CameraBinding.cs" />
     <Compile Include="..\src\Cameras\FallbackCamera.cs" Link="Linked\FallbackCamera.cs" />
     <Compile Include="..\src\CameraManager\CodecCameraOutageTracker.cs" Link="Linked\CodecCameraOutageTracker.cs" />
+    <Compile Include="..\src\UserInterface\Config\PanelSaveCommands.cs" Link="Linked\PanelSaveCommands.cs" />
     <Compile Include="..\src\UserInterface\Navigator\LockoutWebViewCheck.cs" Link="Linked\LockoutWebViewCheck.cs" />
     <Compile Include="..\src\UserInterface\Navigator\PeripheralTracker.cs" Link="Linked\PeripheralTracker.cs" />
     <Compile Include="..\src\UserInterface\Navigator\OnlineDebouncer.cs" Link="Linked\OnlineDebouncer.cs" />
