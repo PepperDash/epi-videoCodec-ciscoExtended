@@ -2618,8 +2618,8 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 			OnCommandResult("PhonebookSearchResult", (response, message) => ParsePhonebookSearchResultResponse(response, message.ResultId));
 			OnCommandResult("PresentationStopResult", (response, _) => OnPresentationStopResult(response));
 			OnCommandResult("ExtensionsSetResult", (response, _) => OnExtensionsSetResult(response));
-			OnCommandResult("ExtensionsPanelSaveResult", (response, _) => OnExtensionsPanelSaveResult(response));
-			OnCommandResult("ExtensionsPanelRemoveResult", (response, _) => OnExtensionsPanelRemoveResult(response));
+			OnCommandResult("PanelSaveResult", (response, _) => OnExtensionsPanelSaveResult(response));
+			OnCommandResult("PanelRemoveResult", (response, _) => OnExtensionsPanelRemoveResult(response));
 			_dispatcher.HandlerFailed += (path, ex) =>
 			{
 				this.LogError("Error handling {path} from codec: {error}", path, ex.Message);
@@ -7486,10 +7486,11 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 			this.LogError("The codec rejected the UI Extensions panels: {status}. Reason: {reason}", status, reason);
 		}
 
-		// Panel Save and Panel Remove are used when the extensions' updateMode is "save" (#223).
+		// Panel Save and Panel Remove are used when the extensions' updateMode is "save" (#223). The codec
+		// names these replies without the Extensions prefix (RoomOS 27.2).
 		private void OnExtensionsPanelSaveResult(JToken response)
 		{
-			if (ExtensionsResultIsOk(response, "ExtensionsPanelSaveResult", out var status, out var reason))
+			if (ExtensionsResultIsOk(response, "PanelSaveResult", out var status, out var reason))
 				return;
 
 			this.LogError("The codec rejected a UI Extensions panel: {status}. Reason: {reason}", status, reason);
@@ -7497,11 +7498,11 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 
 		private void OnExtensionsPanelRemoveResult(JToken response)
 		{
-			if (ExtensionsResultIsOk(response, "ExtensionsPanelRemoveResult", out var status, out var reason))
+			if (ExtensionsResultIsOk(response, "PanelRemoveResult", out var status, out var reason))
 				return;
 
-			// Not an error: the Classroom panel is removed without knowing whether the codec has it.
-			this.LogInformation("The codec did not remove the Classroom panel (it may not have been there): {status}. Reason: {reason}", status, reason);
+			// RoomOS 27.2 answers OK even when the panel does not exist, so anything else is a real failure.
+			this.LogError("The codec did not remove the Classroom panel: {status}. Reason: {reason}", status, reason);
 		}
 
 		private static bool ExtensionsResultIsOk(JToken response, string resultName, out string status, out string reason)
