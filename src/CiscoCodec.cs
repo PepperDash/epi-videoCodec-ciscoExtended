@@ -2574,6 +2574,15 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 		{
 			_dispatcher.On("Status", (token, message) =>
 			{
+				// The reply to a peripherals request that expired: a retry has been sent since, and its reply may already
+				// have replaced the list, so this one may be older. Read as feedback it would merge back a peripheral that
+				// has gone. It carries only the peripherals, so dropping it loses nothing; the retry brings the current list.
+				if (_requests.TryTakeExpired(message.ResultId, PeripheralsStatusRequest))
+				{
+					this.LogDebug("Dropped a late reply to expired peripherals request {id}", message.ResultId);
+					return;
+				}
+
 				// The sync's full status and the peripherals request both list every peripheral, so what they leave out is
 				// gone; ordinary feedback and polls carry only what changed. Asked before the parse, which completes nothing:
 				// the request is completed below.
@@ -2717,8 +2726,8 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 					(expired.Value == SyncStatusRequest ? SyncStatusTimeout : RequestTimeout).TotalSeconds);
 				Timings.Stop(expired.Value, expired.Key, expired.Value + "Timeout");
 
-				// A reply that never came (or comes after this, and is then read as ordinary feedback, which merges) leaves
-				// the peripherals as they were: ask again, a few times, until a current replacement arrives.
+				// A reply that never came (or comes after this, and is then dropped: see the Status handler) leaves the
+				// peripherals as they were: ask again, a few times, until a current replacement arrives.
 				if (expired.Value == PeripheralsStatusRequest && _requests.PendingCount(PeripheralsStatusRequest) == 0
 					&& Interlocked.Increment(ref _peripheralsRetries) <= MaxPeripheralsRetries)
 				{
@@ -5500,6 +5509,12 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 		private readonly HashSet<int> _cameraConnectorIds = new HashSet<int>();
 
 		/// <summary>
+		/// True once the codec's InputSourceType configuration has been read. Until then <see cref="_cameraConnectorIds"/>
+		/// is empty whatever is wired, so the configured default presentation source is not presented: it could be a camera.
+		/// </summary>
+		private bool _connectorSourceTypesKnown;
+
+		/// <summary>
 		/// Records which video input connectors are configured as cameras. Tolerant of a partial
 		/// or absent token - an xConfiguration dump that omits Video.Input leaves the previous
 		/// mapping in place rather than clearing it.
@@ -5526,6 +5541,8 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 						_cameraConnectorIds.Add(connectorId);
 					else
 						_cameraConnectorIds.Remove(connectorId);
+
+					_connectorSourceTypesKnown = true;
 				}
 
 				this.LogDebug(
@@ -6549,10 +6566,13 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 
 		public override void StartSharing()
 		{
-			// The selected source, else sharing.defaultPresentationSource (never a camera connector), so a
-			// sharingStart works at boot and after a stop without a route first. Nothing to present: no command.
+			// The selected source, else the one being presented (a sending-mode change during a share started from the
+			// Navigator keeps its source), else sharing.defaultPresentationSource (never a camera connector, and not before
+			// the codec has said which connectors are cameras), so a sharingStart works at boot and after a stop without a
+			// route first. Nothing to present: no command.
 			var source = PresentationSourceChoice.Resolve(
-				_desiredPresentationSource, _defaultPresentationSource, IsCameraConnector);
+				_desiredPresentationSource, _presentationSource, _defaultPresentationSource,
+				IsCameraConnector, _connectorSourceTypesKnown);
 
 			if (source <= 0)
 				return;

@@ -203,6 +203,61 @@ public class XapiRequestTrackerTests
     }
 
     [Fact]
+    public void A_Late_Reply_To_An_Expired_Request_Is_Recognised_Once()
+    {
+        var now = new DateTime(2026, 12, 17, 12, 0, 0, DateTimeKind.Utc);
+        var t = New(() => now);
+        var old = t.Begin("peripherals.xstatus");
+
+        now = now.AddSeconds(21);
+        t.Expire();
+        var retry = t.Begin("peripherals.xstatus");
+
+        t.TryComplete(retry, out _).Should().BeTrue("the retry's reply comes first");
+        t.TryTakeExpired(retry, "peripherals.xstatus").Should().BeFalse("it was answered, not expired");
+        t.TryTakeExpired(old, "xstatus").Should().BeFalse("it expired as another kind");
+        t.TryTakeExpired(old, "peripherals.xstatus").Should().BeTrue("the old request's reply is late");
+        t.TryTakeExpired(old, "peripherals.xstatus").Should().BeFalse("it is recognised once");
+    }
+
+    [Fact]
+    public void TryTakeExpired_Is_False_For_No_Id_And_An_Unknown_Id()
+    {
+        var t = New();
+        t.TryTakeExpired(null, "peripherals.xstatus").Should().BeFalse();
+        t.TryTakeExpired("", "peripherals.xstatus").Should().BeFalse();
+        t.TryTakeExpired(Guid.NewGuid().ToString(), "peripherals.xstatus").Should().BeFalse();
+    }
+
+    [Fact]
+    public void Only_The_Most_Recent_Expired_Requests_Are_Remembered()
+    {
+        var now = new DateTime(2026, 12, 17, 12, 0, 0, DateTimeKind.Utc);
+        var t = New(() => now);
+        var ids = Enumerable.Range(0, 33).Select(_ => t.Begin("peripherals.xstatus")).ToList();
+
+        now = now.AddSeconds(21);
+        t.Expire();
+
+        // Expire's order follows the dictionary; which one is dropped isn't the point, only that one is.
+        ids.Count(id => t.TryTakeExpired(id, "peripherals.xstatus")).Should().Be(32);
+    }
+
+    [Fact]
+    public void Clear_Forgets_Expired_Requests()
+    {
+        var now = new DateTime(2026, 12, 17, 12, 0, 0, DateTimeKind.Utc);
+        var t = New(() => now);
+        var id = t.Begin("peripherals.xstatus");
+        now = now.AddSeconds(21);
+        t.Expire();
+
+        t.Clear();
+
+        t.TryTakeExpired(id, "peripherals.xstatus").Should().BeFalse();
+    }
+
+    [Fact]
     public void Timeout_Must_Be_Positive()
     {
         ((Action)(() => new XapiRequestTracker(TimeSpan.Zero))).Should().Throw<ArgumentOutOfRangeException>();

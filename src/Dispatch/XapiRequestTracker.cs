@@ -21,6 +21,12 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
         private readonly Dictionary<string, Pending> _pending = new Dictionary<string, Pending>(StringComparer.Ordinal);
         private readonly Func<DateTime> _utcNow;
 
+        // Requests that expired, so a reply that arrives after all can be recognised as late. Bounded: the oldest
+        // are forgotten once there are more than this.
+        private const int MaxRememberedExpired = 32;
+        private readonly Dictionary<string, string> _expired = new Dictionary<string, string>(StringComparer.Ordinal);
+        private readonly Queue<string> _expiredOrder = new Queue<string>();
+
         public XapiRequestTracker(TimeSpan timeout, Func<DateTime>? utcNow = null)
         {
             if (timeout <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(timeout));
@@ -126,10 +132,40 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
                     if (now - entry.Value.StartedUtc >= entry.Value.Timeout)
                         expired.Add(new KeyValuePair<string, string>(entry.Key, entry.Value.Kind));
                 foreach (var e in expired)
+                {
                     _pending.Remove(e.Key);
+                    RememberExpired(e.Key, e.Value);
+                }
             }
 
             return expired;
+        }
+
+        /// <summary>
+        /// True, once, when the request with this id, of this kind, expired before its reply came: the reply is late,
+        /// and may be older than a reply to a request made since. Forgets the id, so a second call is false.
+        /// </summary>
+        public bool TryTakeExpired(string? id, string kind)
+        {
+            if (string.IsNullOrEmpty(id) || id == Guid.Empty.ToString())
+                return false;
+
+            lock (_lock)
+            {
+                if (!_expired.TryGetValue(id!, out var expiredKind) || expiredKind != kind)
+                    return false;
+                _expired.Remove(id!);
+                return true;
+            }
+        }
+
+        // Under _lock.
+        private void RememberExpired(string id, string kind)
+        {
+            _expired[id] = kind;
+            _expiredOrder.Enqueue(id);
+            while (_expiredOrder.Count > MaxRememberedExpired)
+                _expired.Remove(_expiredOrder.Dequeue());
         }
 
         /// <summary>Drops the pending requests of this kind; returns how many were dropped.</summary>
@@ -147,11 +183,15 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
             }
         }
 
-        /// <summary>Drops every pending request, e.g. when the connection changes.</summary>
+        /// <summary>Drops every pending request, and the expired ones it remembers, e.g. when the connection changes.</summary>
         public void Clear()
         {
             lock (_lock)
+            {
                 _pending.Clear();
+                _expired.Clear();
+                _expiredOrder.Clear();
+            }
         }
 
         private sealed class Pending
