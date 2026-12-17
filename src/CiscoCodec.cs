@@ -1978,6 +1978,9 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 			var selfviewPositionMessenger = new IHasSelfviewPositionMessenger($"selfviewPosition-{Key}", $"/device/{Key}", this, SelfviewPipPositions);
 			mc.AddDeviceMessenger(selfviewPositionMessenger);
 
+			var endAllCallsMessenger = new EndAllCallsMessenger($"endAllCalls-{Key}", $"/device/{Key}", this);
+			mc.AddDeviceMessenger(endAllCallsMessenger);
+
 			return base.CustomActivate();
 		}
 
