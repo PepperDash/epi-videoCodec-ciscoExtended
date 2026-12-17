@@ -249,10 +249,12 @@ Provided under MIT license
     },
     "phonebookDisableAutoPopulate": true,
     "phonebookMode": "Corporate",
+    "phonebookUseEmailForWebexContacts": true, // optional, default false (opt-in). Webex cloud directory contacts dial/display the contact Email instead of the Webex person ID. Enable only after confirming dial-by-email connects for that Webex org
     "showSelfViewByDefault": true,
     "sharing": {
       "autoShareContentWhileInCall": false,
-      "defaultShareLocalOnly": true
+      "defaultShareLocalOnly": true,
+      "defaultPresentationSource": 2 // optional: connector sharingStart presents when no source is selected (at boot and after a stop). 0 or omitted: sharingStart does nothing until a route selects an input. Never a camera connector
     },
     "joinableCooldownSeconds": 0,
     "phonebookResultsLimit": 50,

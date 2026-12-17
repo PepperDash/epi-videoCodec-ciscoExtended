@@ -36,6 +36,7 @@
     <Compile Include="..\src\Dispatch\XapiRequestTracker.cs" Link="Linked\XapiRequestTracker.cs" />
     <Compile Include="..\src\Model\ValueProperty.cs" Link="Linked\ValueProperty.cs" />
     <Compile Include="..\src\Model\RoomPresetsChange.cs" Link="Linked\RoomPresetsChange.cs" />
+    <Compile Include="..\src\Model\PeripheralsStatus.cs" Link="Linked\PeripheralsStatus.cs" />
     <Compile Include="..\src\Model\IdKeyedListConverter.cs" Link="Linked\IdKeyedListConverter.cs" />
     <Compile Include="..\src\Model\StateModelContractResolver.cs" Link="Linked\StateModelContractResolver.cs" />
     <Compile Include="..\src\RoutingSelector.cs" Link="Linked\RoutingSelector.cs" />
@@ -48,12 +49,15 @@
     <Compile Include="..\src\Cameras\FallbackCamera.cs" Link="Linked\FallbackCamera.cs" />
     <Compile Include="..\src\CameraManager\CodecCameraOutageTracker.cs" Link="Linked\CodecCameraOutageTracker.cs" />
     <Compile Include="..\src\UserInterface\Navigator\LockoutWebViewCheck.cs" Link="Linked\LockoutWebViewCheck.cs" />
+    <Compile Include="..\src\UserInterface\Navigator\PeripheralTracker.cs" Link="Linked\PeripheralTracker.cs" />
+    <Compile Include="..\src\UserInterface\Navigator\OnlineDebouncer.cs" Link="Linked\OnlineDebouncer.cs" />
     <Compile Include="..\src\CameraManager\SwitchCommandHealth.cs" Link="Linked\SwitchCommandHealth.cs" />
     <Compile Include="..\src\CameraManager\FloatingProbePolicy.cs" Link="Linked\FloatingProbePolicy.cs" />
     <Compile Include="..\src\CameraManager\CameraBootWindow.cs" Link="Linked\CameraBootWindow.cs" />
     <Compile Include="..\src\CameraManager\CallStartDetector.cs" Link="Linked\CallStartDetector.cs" />
     <Compile Include="..\src\CameraManager\PresenterTrackModes.cs" Link="Linked\PresenterTrackModes.cs" />
     <Compile Include="..\src\CameraManager\CameraPresence.cs" Link="Linked\CameraPresence.cs" />
+    <Compile Include="..\src\Sharing\PresentationSourceChoice.cs" Link="Linked\PresentationSourceChoice.cs" />
   </ItemGroup>
 
   <ItemGroup>

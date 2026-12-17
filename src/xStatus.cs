@@ -829,7 +829,7 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
             public Address Address { get; set; }
             public Port Port { get; set; }
             public Reason Reason { get; set; }
-            public Status Status { get; set; }
+            public StatusString Status { get; set; }
         }
 
         public class Reason
@@ -847,7 +847,7 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
         public class H323Mode
         {
             public Reason Reason { get; set; }
-            public Status Status { get; set; }
+            public StatusString Status { get; set; }
         }
 
 
@@ -1151,7 +1151,7 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
             public CurrentAddress CurrentAddress { get; set; }
             [JsonProperty("Server")]
             public List<Server> Servers { get; set; }
-            public Status Status { get; set; }
+            public StatusString Status { get; set; }
         }
 
         public class NetworkServices
@@ -1159,45 +1159,9 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
             public Ntp Ntp { get; set; }
         }
 
-        public class HardwareInfo
-        {
-            public string Value { get; set; }
-        }
-
-
-
-        public class SoftwareInfo
-        {
-            public string Value { get; set; }
-        }
-
-
-
-        public class UpgradeStatus
-        {
-            public string Value { get; set; }
-        }
-
-        public class ConnectedDevice
-        {
-            public HardwareInfo HardwareInfo { get; set; }
-            public Id ConnectedDeviceId { get; set; }
-            public Name Name { get; set; }
-            public SoftwareInfo SoftwareInfo { get; set; }
-            public Status Status { get; set; }
-            public Type Type { get; set; }
-            public UpgradeStatus UpgradeStatus { get; set; }
-        }
-
         public class StatusString
         {
             public string Value { get; set; }
-        }
-
-        public class Peripherals
-        {
-            [JsonProperty("ConnectedDevice")]
-            public List<ConnectedDevice> ConnectedDevices { get; set; }
         }
 
         public class Enabled
@@ -1275,7 +1239,7 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
             public UpgradeStatusMessage UpgradeStatusMessage { get; set; }
             public Phase Phase { get; set; }
             public SessionId SessionId { get; set; }
-            public Status Status { get; set; }
+            public StatusString Status { get; set; }
             public Url Url { get; set; }
             [JsonProperty("VersionId")]
             public VersionId UgpradeStatusVersionId { get; set; }
@@ -1294,7 +1258,7 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
         {
             public Cucm Cucm { get; set; }
             public Software Software { get; set; }
-            public Status Status { get; set; }
+            public StatusString Status { get; set; }
         }
 
         public class Availability2
@@ -1467,7 +1431,7 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
             [JsonProperty("id")]
             public string ProxyId { get; set; }
             public Address Address { get; set; }
-            public Status Status { get; set; }
+            public StatusString Status { get; set; }
         }
 
 
@@ -1478,7 +1442,7 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
             [JsonProperty("id")]
             public string StringId { get; set; }
             public Reason Reason { get; set; }
-            public Status Status { get; set; }
+            public StatusString Status { get; set; }
             public CiscoUri Uri { get; set; }
 
             public Registration()
