@@ -2014,6 +2014,9 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 			var presenterTrackMessenger = new IPresenterTrackMessenger($"presenterTrack-{Key}", $"/device/{Key}", this);
 			mc.AddDeviceMessenger(presenterTrackMessenger);
 
+			var endAllCallsMessenger = new EndAllCallsMessenger($"endAllCalls-{Key}", $"/device/{Key}", this);
+			mc.AddDeviceMessenger(endAllCallsMessenger);
+
 			return base.CustomActivate();
 		}
 
