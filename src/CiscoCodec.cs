@@ -5509,10 +5509,11 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 		private readonly HashSet<int> _cameraConnectorIds = new HashSet<int>();
 
 		/// <summary>
-		/// True once the codec's InputSourceType configuration has been read. Until then <see cref="_cameraConnectorIds"/>
-		/// is empty whatever is wired, so the configured default presentation source is not presented: it could be a camera.
+		/// Connector ids whose InputSourceType has been read (or set by this plugin). A connector not in it may be a camera
+		/// even though it is not in <see cref="_cameraConnectorIds"/>, so the configured default presentation source is not
+		/// presented until its own type is known: a partial configuration update for another connector does not count.
 		/// </summary>
-		private bool _connectorSourceTypesKnown;
+		private readonly HashSet<int> _connectorIdsWithKnownType = new HashSet<int>();
 
 		/// <summary>
 		/// Records which video input connectors are configured as cameras. Tolerant of a partial
@@ -5542,7 +5543,7 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 					else
 						_cameraConnectorIds.Remove(connectorId);
 
-					_connectorSourceTypesKnown = true;
+					_connectorIdsWithKnownType.Add(connectorId);
 				}
 
 				this.LogDebug(
@@ -6568,11 +6569,11 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 		{
 			// The selected source, else the one being presented (a sending-mode change during a share started from the
 			// Navigator keeps its source), else sharing.defaultPresentationSource (never a camera connector, and not before
-			// the codec has said which connectors are cameras), so a sharingStart works at boot and after a stop without a
-			// route first. Nothing to present: no command.
+			// the codec has said whether that connector is a camera), so a sharingStart works at boot and after a stop
+			// without a route first. Nothing to present: no command.
 			var source = PresentationSourceChoice.Resolve(
 				_desiredPresentationSource, _presentationSource, _defaultPresentationSource,
-				IsCameraConnector, _connectorSourceTypesKnown);
+				IsCameraConnector, _connectorIdsWithKnownType.Contains);
 
 			if (source <= 0)
 				return;
@@ -7982,6 +7983,7 @@ namespace PepperDash.Essentials.Plugin.CiscoRoomOsCodec
 				_cameraConnectorIds.Add((int)videoConnectorId);
 			else
 				_cameraConnectorIds.Remove((int)videoConnectorId);
+			_connectorIdsWithKnownType.Add((int)videoConnectorId);
 
 			EnqueueCommand($"xConfiguration Video Input Connector[{videoConnectorId}]  InputSourceType: {sourceType}");
 		}
